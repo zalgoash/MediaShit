@@ -1,6 +1,7 @@
 module main
 
 import os
+import strconv
 import strings
 import time
 
@@ -11,6 +12,7 @@ enum View {
 	chlock
 	antenna
 	band_5g
+	band_select
 	probe
 	mipi_cfg
 	mipi_run
@@ -50,6 +52,35 @@ struct MaskOpt {
 	val   int
 	label string
 }
+
+struct BandEntry {
+	rat   int
+	word  int
+	bit   int
+	label string
+mut:
+	enabled bool
+}
+
+struct BandState {
+mut:
+	tab        int
+	sel        int
+	scroll     int
+	lte_extend bool
+	has_nr     bool
+	nr_words   int
+	epbse_sup  [10]u32
+	epbse_cur  [10]u32
+	epbse_orig [10]u32
+	nr_sup     []u32
+	nr_cur     []u32
+	nr_orig    []u32
+	entries    []BandEntry
+	loaded     bool
+}
+
+const band_rat_names = ['GSM', 'UMTS', 'LTE', 'NR']
 
 // RfDesenseService.java & RfDesenseGsmPowerControl.java values
 const gsm_presets = [
@@ -176,6 +207,7 @@ mut:
 	b5_opt_i int = 2
 	b5_ca_on int = 1
 	b5_info  []string
+	bs       BandState
 
 	// MIPI state
 	mipi_max_port  int = 1
@@ -534,7 +566,7 @@ fn (mut a App) render_antenna(mut sb strings.Builder) {
 }
 
 fn (mut a App) render_band_5g(mut sb strings.Builder) {
-	a.draw_chrome(mut sb, '5g / ca / bands', 'up/down field  left/right change  enter apply  r refresh  esc menu')
+	a.draw_chrome(mut sb, '5g / ca / bands', 'up/down field  left/right change  enter apply  b bands  r refresh  esc menu')
 	f0 := ' 5G option (E5GOPT) : < ${opt_5g_modes[a.b5_opt_i][0]} (${opt_5g_modes[a.b5_opt_i][1]}) >'
 	ca_s := if a.b5_ca_on == 1 { '1 (ON)' } else { '0 (OFF)' }
 	f1 := ' LTE CA    (ECASW)  : < ${ca_s} >'
@@ -548,6 +580,447 @@ fn (mut a App) render_band_5g(mut sb strings.Builder) {
 	a.hr(mut sb)
 	for l in a.b5_info {
 		a.line(mut sb, ' ${l}')
+	}
+}
+
+fn gsm_bit_label(bit int) string {
+	return match bit {
+		1 { 'EGSM 900' }
+		3 { 'DCS 1800' }
+		4 { 'PCS 1900' }
+		7 { 'GSM 850' }
+		else { 'GSM bit ${bit}' }
+	}
+}
+
+fn parse_epbse_words(lines []string) ([10]u32, int, bool) {
+	mut out := [10]u32{}
+	for l in lines {
+		if l.starts_with('+EPBSE:') {
+			clean := l.all_after('+EPBSE:').replace('(', '').replace(')', '').trim_space()
+			parts := clean.split(',')
+			mut count := 0
+			for i := 0; i < parts.len && i < 10; i++ {
+				p := parts[i].trim_space()
+				if p.len > 0 {
+					out[i] = u32(strconv.parse_uint(p, 10, 32) or { 0 })
+					count = i + 1
+				}
+			}
+			return out, count, count > 0
+		}
+	}
+	return out, 0, false
+}
+
+fn parse_epbseh_nr(lines []string, force_words int) ([]u32, bool) {
+	for l in lines {
+		if l.starts_with('+EPBSEH:') {
+			parts := l.all_after('+EPBSEH:').trim_space().split(',')
+			if parts.len < 4 {
+				continue
+			}
+			mut hex_s := parts[3].trim_space().replace('"', '')
+			if hex_s.len == 0 {
+				return []u32{}, false
+			}
+			words := if force_words > 0 {
+				force_words
+			} else {
+				(hex_s.len + 7) / 8
+			}
+			target_len := words * 8
+			if hex_s.len < target_len {
+				hex_s = rep(`0`, target_len - hex_s.len) + hex_s
+			}
+			mut out := []u32{len: words}
+			for i := 0; i < words; i++ {
+				chunk := hex_s[i * 8..(i + 1) * 8]
+				out[i] = u32(strconv.parse_uint(chunk, 16, 32) or { 0 })
+			}
+			return out, true
+		}
+	}
+	return []u32{}, false
+}
+
+fn any_u32_nonzero(arr []u32) bool {
+	for v in arr {
+		if v != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+fn (mut a App) rebuild_band_entries() {
+	mut list := []BandEntry{}
+
+	std_gsm := [1, 3, 4, 7]
+	mut seen_gsm := u32(0)
+	for b in std_gsm {
+		mask := u32(1) << u32(b)
+		if (a.bs.epbse_sup[0] & mask) != 0 {
+			list << BandEntry{
+				rat: 0
+				word: 0
+				bit: b
+				label: gsm_bit_label(b)
+				enabled: (a.bs.epbse_cur[0] & mask) != 0
+			}
+			seen_gsm |= mask
+		}
+	}
+	for b := 0; b < 32; b++ {
+		mask := u32(1) << u32(b)
+		if (seen_gsm & mask) == 0 && (a.bs.epbse_sup[0] & mask) != 0 {
+			list << BandEntry{
+				rat: 0
+				word: 0
+				bit: b
+				label: gsm_bit_label(b)
+				enabled: (a.bs.epbse_cur[0] & mask) != 0
+			}
+		}
+	}
+
+	for b := 0; b < 32; b++ {
+		mask := u32(1) << u32(b)
+		if (a.bs.epbse_sup[1] & mask) != 0 {
+			list << BandEntry{
+				rat: 1
+				word: 1
+				bit: b
+				label: 'UMTS Band ${b + 1}'
+				enabled: (a.bs.epbse_cur[1] & mask) != 0
+			}
+		}
+	}
+
+	for w := 2; w < 10; w++ {
+		kind := if w == 2 {
+			'FDD'
+		} else if w == 3 {
+			'TDD'
+		} else {
+			'EXT'
+		}
+		for b := 0; b < 32; b++ {
+			mask := u32(1) << u32(b)
+			if (a.bs.epbse_sup[w] & mask) != 0 {
+				bnum := (w - 2) * 32 + b + 1
+				list << BandEntry{
+					rat: 2
+					word: w
+					bit: b
+					label: 'LTE B${bnum:<3} (${kind})'
+					enabled: (a.bs.epbse_cur[w] & mask) != 0
+				}
+			}
+		}
+	}
+
+	for w := 0; w < a.bs.nr_sup.len; w++ {
+		for b := 0; b < 32; b++ {
+			mask := u32(1) << u32(b)
+			if (a.bs.nr_sup[w] & mask) != 0 {
+				bnum := w * 32 + b + 1
+				cur_w := if w < a.bs.nr_cur.len { a.bs.nr_cur[w] } else { u32(0) }
+				list << BandEntry{
+					rat: 3
+					word: w
+					bit: b
+					label: 'NR n${bnum}'
+					enabled: (cur_w & mask) != 0
+				}
+			}
+		}
+	}
+
+	a.bs.entries = list
+}
+
+fn (mut a App) load_band_select() {
+	r_sup := a.modem.send('AT+EPBSE=?', 1500, false)
+	r_cur := a.modem.send('AT+EPBSE?', 1500, false)
+	sup, sup_cnt, sup_ok := parse_epbse_words(r_sup.lines)
+	cur, cur_cnt, cur_ok := parse_epbse_words(r_cur.lines)
+
+	a.bs.epbse_cur = cur
+	if sup_ok {
+		a.bs.epbse_sup = sup
+		a.bs.lte_extend = sup_cnt > 5
+	} else if cur_ok {
+		a.bs.epbse_sup = cur
+		a.bs.lte_extend = cur_cnt > 5
+	}
+
+	r_nsup := a.modem.send('AT+EPBSEH=?', 1500, false)
+	r_ncur := a.modem.send('AT+EPBSEH?', 1500, false)
+	nsup, nsup_ok := parse_epbseh_nr(r_nsup.lines, 0)
+	ncur, ncur_ok := parse_epbseh_nr(r_ncur.lines, nsup.len)
+
+	if nsup_ok && any_u32_nonzero(nsup) {
+		a.bs.nr_sup = nsup
+		a.bs.nr_words = nsup.len
+		a.bs.nr_cur = if ncur_ok { ncur } else { []u32{len: nsup.len} }
+		a.bs.has_nr = true
+	} else if ncur_ok && any_u32_nonzero(ncur) {
+		a.bs.nr_sup = ncur.clone()
+		a.bs.nr_words = ncur.len
+		a.bs.nr_cur = ncur
+		a.bs.has_nr = true
+	} else {
+		a.bs.has_nr = false
+		a.bs.nr_words = 0
+		a.bs.nr_sup = []u32{}
+		a.bs.nr_cur = []u32{}
+	}
+
+	if !a.bs.loaded {
+		a.bs.epbse_orig = a.bs.epbse_cur
+		a.bs.nr_orig = a.bs.nr_cur.clone()
+		a.bs.loaded = true
+	}
+
+	a.rebuild_band_entries()
+	a.bs.sel = 0
+	a.bs.scroll = 0
+	a.status_msg = 'loaded bands (lte_ext:${a.bs.lte_extend} nr:${a.bs.has_nr})'
+}
+
+fn (a App) tab_entry_indices(rat int) []int {
+	mut idx := []int{}
+	for i, e in a.bs.entries {
+		if e.rat == rat {
+			idx << i
+		}
+	}
+	return idx
+}
+
+fn (a App) build_band_cmds() !(string, string) {
+	mut g := [10]u32{}
+	mut nr := []u32{len: a.bs.nr_words}
+
+	for e in a.bs.entries {
+		if !e.enabled {
+			continue
+		}
+		mask := u32(1) << u32(e.bit)
+		if e.rat == 3 {
+			if e.word < nr.len {
+				nr[e.word] |= mask
+			}
+		} else if e.word < 10 {
+			g[e.word] |= mask
+		}
+	}
+
+	if a.bs.epbse_cur[0] != 0 && g[0] == 0 {
+		return error('forbid: keep at least 1 GSM band')
+	}
+	if a.bs.epbse_cur[1] != 0 && g[1] == 0 {
+		return error('forbid: keep at least 1 UMTS band')
+	}
+	mut cur_lte := u32(0)
+	mut new_lte := u32(0)
+	for w := 2; w < 10; w++ {
+		cur_lte |= a.bs.epbse_cur[w]
+		new_lte |= g[w]
+	}
+	if cur_lte != 0 && new_lte == 0 {
+		return error('forbid: keep at least 1 LTE band')
+	}
+	if a.bs.has_nr && any_u32_nonzero(a.bs.nr_cur) && !any_u32_nonzero(nr) {
+		return error('forbid: keep at least 1 NR band')
+	}
+
+	if g[0] == 0 {
+		g[0] = 255
+	}
+	if g[1] == 0 {
+		g[1] = 65535
+	}
+	if new_lte == 0 {
+		g[2] = 0xffffffff
+		g[3] = 0xffffffff
+	}
+
+	mut epbse := 'AT+EPBSE=${g[0]},${g[1]},${g[2]},${g[3]}'
+	if a.bs.lte_extend {
+		for w := 4; w < 10; w++ {
+			epbse += ',${g[w]}'
+		}
+	}
+
+	mut epbseh := ''
+	if a.bs.has_nr {
+		mut nr_hex := strings.new_builder(nr.len * 8)
+		for v in nr {
+			nr_hex.write_string('${v:08x}')
+		}
+		epbseh = 'AT+EPBSEH="${g[0]:08x}","${g[1]:08x}","${g[2]:08x}${g[3]:08x}${g[4]:08x}","${nr_hex.str()}"'
+	}
+
+	return epbse, epbseh
+}
+
+fn (mut a App) apply_band_select() {
+	epbse, epbseh := a.build_band_cmds() or {
+		a.status_msg = err.msg()
+		return
+	}
+	r1 := a.modem.send(epbse, 2500, false)
+	if !r1.ok {
+		a.status_msg = 'EPBSE failed (ERR/timeout)'
+		return
+	}
+	if epbseh.len > 0 {
+		r2 := a.modem.send(epbseh, 2500, false)
+		if !r2.ok {
+			a.status_msg = 'EPBSE OK, EPBSEH failed'
+			return
+		}
+	}
+	a.load_band_select()
+	a.status_msg = 'bands applied (toggle Airplane Mode or press R to reboot modem)'
+}
+
+fn (mut a App) render_band_select(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'band select', 'tab rat  space toggle  o only  a all  d orig  y apply  R reboot  esc back')
+
+	mut tab_line := ' '
+	for t, name in band_rat_names {
+		idxs := a.tab_entry_indices(t)
+		mut on := 0
+		for i in idxs {
+			if a.bs.entries[i].enabled {
+				on++
+			}
+		}
+		lbl := '${name}(${on}/${idxs.len})'
+		if t == a.bs.tab {
+			tab_line += '\x1b[7m ${lbl} \x1b[0m '
+		} else {
+			tab_line += ' ${lbl}  '
+		}
+	}
+	sb.write_string(tab_line + '\r\n')
+	a.hr(mut sb)
+
+	idxs := a.tab_entry_indices(a.bs.tab)
+	vis := if a.rows > 11 { a.rows - 10 } else { 4 }
+
+	if idxs.len == 0 {
+		a.line(mut sb, ' \x1b[2m(no supported bands reported for ${band_rat_names[a.bs.tab]})\x1b[0m')
+	} else {
+		if a.bs.sel >= idxs.len {
+			a.bs.sel = idxs.len - 1
+		}
+		if a.bs.sel < a.bs.scroll {
+			a.bs.scroll = a.bs.sel
+		} else if a.bs.sel >= a.bs.scroll + vis {
+			a.bs.scroll = a.bs.sel - vis + 1
+		}
+
+		end := if a.bs.scroll + vis < idxs.len { a.bs.scroll + vis } else { idxs.len }
+		for row := a.bs.scroll; row < end; row++ {
+			e := a.bs.entries[idxs[row]]
+			chk := if e.enabled { '[x]' } else { '[ ]' }
+			txt := ' ${chk} ${e.label}'
+			if row == a.bs.sel {
+				sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+			} else {
+				a.line(mut sb, txt)
+			}
+		}
+		if idxs.len > vis {
+			a.line(mut sb, ' \x1b[2m... ${a.bs.sel + 1}/${idxs.len}\x1b[0m')
+		}
+	}
+
+	a.hr(mut sb)
+	mut cmd_err := ''
+	epbse, epbseh := a.build_band_cmds() or {
+		cmd_err = err.msg()
+		'', ''
+	}
+	if cmd_err.len > 0 {
+		a.line(mut sb, ' \x1b[1m! ${cmd_err}\x1b[0m')
+	} else {
+		a.line(mut sb, ' \x1b[2m${epbse}\x1b[0m')
+		if epbseh.len > 0 {
+			a.line(mut sb, ' \x1b[2m${epbseh}\x1b[0m')
+		}
+	}
+}
+
+fn (mut a App) handle_band_select_key(k int) {
+	idxs := a.tab_entry_indices(a.bs.tab)
+	match k {
+		key_esc, `q` {
+			a.view = .band_5g
+			a.refresh_band_5g()
+		}
+		key_tab, key_right, `l` {
+			a.bs.tab = (a.bs.tab + 1) % 4
+			a.bs.sel = 0
+			a.bs.scroll = 0
+		}
+		key_left, `h` {
+			a.bs.tab = if a.bs.tab > 0 { a.bs.tab - 1 } else { 3 }
+			a.bs.sel = 0
+			a.bs.scroll = 0
+		}
+		key_up, `k` {
+			if idxs.len > 0 {
+				a.bs.sel = if a.bs.sel > 0 { a.bs.sel - 1 } else { idxs.len - 1 }
+			}
+		}
+		key_down, `j` {
+			if idxs.len > 0 {
+				a.bs.sel = (a.bs.sel + 1) % idxs.len
+			}
+		}
+		` ` {
+			if idxs.len > 0 && a.bs.sel < idxs.len {
+				ei := idxs[a.bs.sel]
+				a.bs.entries[ei].enabled = !a.bs.entries[ei].enabled
+			}
+		}
+		`o`, `O` {
+			if idxs.len > 0 && a.bs.sel < idxs.len {
+				target := idxs[a.bs.sel]
+				for ei in idxs {
+					a.bs.entries[ei].enabled = (ei == target)
+				}
+				a.status_msg = 'selected only ${a.bs.entries[target].label} (press y to apply)'
+			}
+		}
+		`a`, `A` {
+			for ei in idxs {
+				a.bs.entries[ei].enabled = true
+			}
+			a.status_msg = 'all supported ${band_rat_names[a.bs.tab]} bands checked'
+		}
+		`d`, `D` {
+			a.bs.epbse_cur = a.bs.epbse_orig
+			a.bs.nr_cur = a.bs.nr_orig.clone()
+			a.rebuild_band_entries()
+			a.status_msg = 'restored initial masks (press y to apply)'
+		}
+		`y`, `Y`, key_enter {
+			a.apply_band_select()
+		}
+		`r` {
+			a.load_band_select()
+		}
+		`R` {
+			r := a.modem.send('AT+CFUN=1,1', 2500, false)
+			a.status_msg = 'AT+CFUN=1,1 -> ${ok_err(r.ok)}'
+		}
+		else {}
 	}
 }
 
@@ -786,6 +1259,7 @@ fn (mut a App) render() {
 		.chlock { a.render_chlock(mut sb) }
 		.antenna { a.render_antenna(mut sb) }
 		.band_5g { a.render_band_5g(mut sb) }
+		.band_select { a.render_band_select(mut sb) }
 		.probe { a.render_log_view(mut sb, 'device probe', 'r refresh  esc menu') }
 		.mipi_cfg { a.render_mipi_cfg(mut sb) }
 		.mipi_run { a.render_mipi_run(mut sb) }
@@ -1299,11 +1773,18 @@ fn (mut a App) handle_key(k int) {
 				`r` {
 					a.refresh_band_5g()
 				}
+				`b`, `B` {
+					a.view = .band_select
+					a.load_band_select()
+				}
 				key_esc, `q` {
 					a.view = .menu
 				}
 				else {}
 			}
+		}
+		.band_select {
+			a.handle_band_select_key(k)
 		}
 		.probe {
 			match k {
