@@ -11,12 +11,15 @@ enum View {
 	rf_live
 	chlock
 	antenna
+	force_tx
 	band_5g
 	band_select
+	rx_mimo
 	probe
 	mipi_cfg
 	mipi_run
 	mipi_dump
+	ant_tuner
 	gsm_tx
 	lte_tx
 	nr_tx
@@ -80,7 +83,57 @@ mut:
 	loaded     bool
 }
 
+struct RxMimoState {
+mut:
+	field   int
+	vals    [6]int
+	current string
+}
+
+struct ForceTxState {
+mut:
+	field    int
+	scope    int
+	mode     int
+	rat_i    int = 2
+	band     string = '3'
+	state_tx int
+	state_rx int
+}
+
+struct TunerState {
+mut:
+	field     int
+	dat_on    bool
+	dat_idx   int
+	bpi_d1    u64
+	bpi_d2    u64
+	bpi_valid bool
+}
+
 const band_rat_names = ['GSM', 'UMTS', 'LTE', 'NR']
+
+const rx_mimo_labels = [
+	'Feature enable',
+	'4x4 MIMO',
+	'4x4 MIMO under CCA',
+	'RAS 4Rx-2Rx',
+	'RAS 4Rx-2Rx under CCA',
+	'RAS 2Rx-1Rx',
+]
+
+const tas_rats = [
+	['GSM', '1'],
+	['UMTS', '2'],
+	['LTE', '3'],
+	['C2K', '4'],
+	['NR', '5'],
+	['LTE_TDD', '6'],
+]
+
+const tas_modes = ['Disable', 'Enable', 'Read']
+
+const tas_scopes = ['By band (temp)', 'By RAT (NVRAM!)']
 
 // RfDesenseService.java & RfDesenseGsmPowerControl.java values
 const gsm_presets = [
@@ -154,9 +207,11 @@ const menu_items = [
 	['Live RF monitor', 'safe'],
 	['Channel lock', 'config'],
 	['Antenna RX control', 'config'],
+	['Force TX ant (TAS)', 'config'],
 	['5G / CA / Bands', 'config'],
 	['Probe device', 'safe'],
 	['MIPI RFFE bus scan', 'offline'],
+	['Antenna tuner (BPI/DAT)', 'offline'],
 	['GSM 2G TX', 'offline'],
 	['LTE single-tone TX', 'offline'],
 	['NR single-tone TX', 'offline'],
@@ -201,13 +256,17 @@ mut:
 	ant_2rx_i   int
 	ant_4rx_i   int
 	ant_current string
+	ftx         ForceTxState
+	tuner       TunerState
 
 	// 5G / CA
 	b5_field int
 	b5_opt_i int = 2
 	b5_ca_on int = 1
+	b5_hpue  int
 	b5_info  []string
 	bs       BandState
+	mimo     RxMimoState
 
 	// MIPI state
 	mipi_max_port  int = 1
@@ -217,6 +276,8 @@ mut:
 	mipi_done      bool
 	mipi_dump_dev  MipiDevice
 	mipi_dump_regs []int
+	mipi_dump_ext  bool
+	mipi_dump_page int
 
 	// TX state
 	tx_active ActiveTx = .idle
@@ -565,21 +626,243 @@ fn (mut a App) render_antenna(mut sb strings.Builder) {
 	}
 }
 
-fn (mut a App) render_band_5g(mut sb strings.Builder) {
-	a.draw_chrome(mut sb, '5g / ca / bands', 'up/down field  left/right change  enter apply  b bands  r refresh  esc menu')
-	f0 := ' 5G option (E5GOPT) : < ${opt_5g_modes[a.b5_opt_i][0]} (${opt_5g_modes[a.b5_opt_i][1]}) >'
-	ca_s := if a.b5_ca_on == 1 { '1 (ON)' } else { '0 (OFF)' }
-	f1 := ' LTE CA    (ECASW)  : < ${ca_s} >'
-	if a.b5_field == 0 {
-		sb.write_string(' \x1b[7m${pad_right(f0, a.cols - 2)}\x1b[0m\r\n')
-		a.line(mut sb, f1)
-	} else {
-		a.line(mut sb, f0)
-		sb.write_string(' \x1b[7m${pad_right(f1, a.cols - 2)}\x1b[0m\r\n')
+fn (a App) force_tx_cmd() !string {
+	rat := parse_i32_def(tas_rats[a.ftx.rat_i][1], 3)
+	st_tx := if a.ftx.mode == 1 { '${a.ftx.state_tx}' } else { '' }
+	st_rx := if a.ftx.mode == 1 { '${a.ftx.state_rx}' } else { '' }
+
+	if rat == 6 {
+		if a.ftx.mode == 2 {
+			return error('LTE_TDD does not support Read mode')
+		}
+		return 'AT+EGMC=1,"lte_tdd_tx_rx",${a.ftx.mode},${st_tx},${st_rx}'
+	}
+
+	if a.ftx.scope == 0 && a.ftx.band.len == 0 {
+		return error('band cannot be empty in By band mode')
+	}
+
+	if rat == 5 {
+		if a.ftx.scope == 0 {
+			return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode + 3},${st_tx},${st_rx},${a.ftx.band}'
+		}
+		return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode},${st_tx},${st_rx},1'
+	}
+
+	if a.ftx.scope == 0 {
+		return 'AT+ETXANT=${a.ftx.mode + 3},${rat},${st_tx},${a.ftx.band}'
+	}
+	return 'AT+ETXANT=${a.ftx.mode},${rat},${st_tx},,1'
+}
+
+fn (mut a App) render_force_tx(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'force tx ant', 'up/down field  left/right change  0-9 band  y/enter send  esc menu')
+	rat_lbl := '${tas_rats[a.ftx.rat_i][0]} (${tas_rats[a.ftx.rat_i][1]})'
+	rows_txt := [
+		' scope    : < ${tas_scopes[a.ftx.scope]} >',
+		' mode     : < ${tas_modes[a.ftx.mode]} >',
+		' rat      : < ${rat_lbl} >',
+		' band     : ${a.ftx.band}_',
+		' state tx : < ${a.ftx.state_tx} >  (0..23)',
+		' state rx : < ${a.ftx.state_rx} >  (NR / LTE_TDD)',
+	]
+	for i, txt in rows_txt {
+		if i == a.ftx.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
 	}
 	a.hr(mut sb)
-	for l in a.b5_info {
+	mut cmd_err := ''
+	cmd := a.force_tx_cmd() or {
+		cmd_err = err.msg()
+		''
+	}
+	if cmd_err.len > 0 {
+		a.line(mut sb, ' \x1b[1m! ${cmd_err}\x1b[0m')
+	} else {
+		a.line(mut sb, ' \x1b[2mcmd: ${cmd}\x1b[0m')
+	}
+	if a.ftx.scope == 1 && a.ftx.rat_i != 5 {
+		a.line(mut sb, ' \x1b[1mWarning:\x1b[0m By RAT writes force state to NVRAM!')
+	}
+	if a.log_lines.len > 0 {
+		a.hr(mut sb)
+		max_l := a.rows - 15
+		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
+		for i := start; i < a.log_lines.len; i++ {
+			a.line(mut sb, ' ${a.log_lines[i]}')
+		}
+	}
+}
+
+fn (mut a App) handle_force_tx_key(k int) {
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_up, `k` {
+			a.ftx.field = if a.ftx.field > 0 { a.ftx.field - 1 } else { 5 }
+		}
+		key_down, `j` {
+			a.ftx.field = (a.ftx.field + 1) % 6
+		}
+		key_left, `h` {
+			match a.ftx.field {
+				0 { a.ftx.scope = 1 - a.ftx.scope }
+				1 { a.ftx.mode = if a.ftx.mode > 0 { a.ftx.mode - 1 } else { tas_modes.len - 1 } }
+				2 { a.ftx.rat_i = if a.ftx.rat_i > 0 { a.ftx.rat_i - 1 } else { tas_rats.len - 1 } }
+				4 { a.ftx.state_tx = if a.ftx.state_tx > 0 { a.ftx.state_tx - 1 } else { 23 } }
+				5 { a.ftx.state_rx = if a.ftx.state_rx > 0 { a.ftx.state_rx - 1 } else { 23 } }
+				else {}
+			}
+		}
+		key_right, `l` {
+			match a.ftx.field {
+				0 { a.ftx.scope = 1 - a.ftx.scope }
+				1 { a.ftx.mode = (a.ftx.mode + 1) % tas_modes.len }
+				2 { a.ftx.rat_i = (a.ftx.rat_i + 1) % tas_rats.len }
+				4 { a.ftx.state_tx = (a.ftx.state_tx + 1) % 24 }
+				5 { a.ftx.state_rx = (a.ftx.state_rx + 1) % 24 }
+				else {}
+			}
+		}
+		key_backspace {
+			if a.ftx.field == 3 && a.ftx.band.len > 0 {
+				a.ftx.band = a.ftx.band[..a.ftx.band.len - 1]
+			}
+		}
+		`y`, `Y`, key_enter {
+			cmd := a.force_tx_cmd() or {
+				a.status_msg = err.msg()
+				return
+			}
+			r := a.modem.send(cmd, 2000, false)
+			a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
+			for l in r.lines {
+				a.log_lines << '  ${l}'
+			}
+		}
+		else {
+			if a.ftx.field == 3 && k >= `0` && k <= `9` && a.ftx.band.len < 4 {
+				a.ftx.band += u8(k).ascii_str()
+			}
+		}
+	}
+}
+
+fn (mut a App) render_band_5g(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, '5g / ca / bands', 'up/down field  left/right change  enter apply  b bands  m mimo  r refresh  esc menu')
+	ca_s := if a.b5_ca_on == 1 { '1 (ON)' } else { '0 (OFF)' }
+	hp_s := if a.b5_hpue == 1 { '1 (ON)' } else { '0 (OFF)' }
+	rows_txt := [
+		' 5G option (E5GOPT)   : < ${opt_5g_modes[a.b5_opt_i][0]} (${opt_5g_modes[a.b5_opt_i][1]}) >',
+		' LTE CA    (ECASW)    : < ${ca_s} >',
+		' LTE HPUE  (SBP_HPUE) : < ${hp_s} >',
+	]
+	for i, txt in rows_txt {
+		if i == a.b5_field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	a.hr(mut sb)
+	max_l := a.rows - 10
+	limit := if max_l > 0 { max_l } else { 4 }
+	for i, l in a.b5_info {
+		if i >= limit {
+			break
+		}
 		a.line(mut sb, ' ${l}')
+	}
+}
+
+fn (a App) mimo_eff_vals() [6]int {
+	mut v := a.mimo.vals
+	if v[0] == 0 {
+		return [6]int{}
+	}
+	if v[1] == 0 {
+		v[2] = 0
+	}
+	if v[3] == 0 {
+		v[4] = 0
+	}
+	return v
+}
+
+fn (a App) mimo_cmd() string {
+	v := a.mimo_eff_vals()
+	return 'AT+EGMC=1,"rx_mimo_set",${v[0]},${v[1]},${v[2]},${v[3]},${v[4]},${v[5]}'
+}
+
+fn (mut a App) refresh_rx_mimo() {
+	r := a.modem.send('AT+EGMC=0,"rx_mimo_set"', 1500, false)
+	a.mimo.current = if r.lines.len > 0 { r.lines[0] } else { ok_err(r.ok) }
+	for l in r.lines {
+		if l.starts_with('+EGMC:') {
+			parts := l.all_after('+EGMC:').replace(' ', '').split(',')
+			if parts.len >= 7 {
+				for i in 0 .. 6 {
+					a.mimo.vals[i] = if parse_i32_def(parts[i + 1], 0) != 0 { 1 } else { 0 }
+				}
+			}
+		}
+	}
+}
+
+fn (mut a App) render_rx_mimo(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'lte rx mimo', 'up/down move  space toggle  y/enter apply  r refresh  R reboot  esc back')
+	cur := if a.mimo.current.len > 0 { a.mimo.current } else { '-' }
+	a.line(mut sb, ' current : ${cur}')
+	a.hr(mut sb)
+
+	v := a.mimo_eff_vals()
+	for i, lbl in rx_mimo_labels {
+		chk := if v[i] != 0 { '[x]' } else { '[ ]' }
+		txt := ' ${chk} ${lbl}'
+		if i == a.mimo.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	a.hr(mut sb)
+	a.line(mut sb, ' \x1b[2mcmd: ${a.mimo_cmd()}\x1b[0m')
+	a.line(mut sb, ' \x1b[2mnote: reboot modem [R] after applying\x1b[0m')
+}
+
+fn (mut a App) handle_rx_mimo_key(k int) {
+	match k {
+		key_esc, `q` {
+			a.view = .band_5g
+			a.refresh_band_5g()
+		}
+		key_up, `k` {
+			a.mimo.field = if a.mimo.field > 0 { a.mimo.field - 1 } else { 5 }
+		}
+		key_down, `j` {
+			a.mimo.field = (a.mimo.field + 1) % 6
+		}
+		` `, key_left, key_right, `h`, `l` {
+			a.mimo.vals[a.mimo.field] = 1 - a.mimo.vals[a.mimo.field]
+		}
+		`y`, `Y`, key_enter {
+			cmd := a.mimo_cmd()
+			r := a.modem.send(cmd, 2000, false)
+			a.status_msg = '${cmd} -> ${ok_err(r.ok)} (press R to reboot modem)'
+			a.refresh_rx_mimo()
+		}
+		`r` {
+			a.refresh_rx_mimo()
+		}
+		`R` {
+			r := a.modem.send('AT+CFUN=1,1', 2500, false)
+			a.status_msg = 'AT+CFUN=1,1 -> ${ok_err(r.ok)}'
+		}
+		else {}
 	}
 }
 
@@ -1074,11 +1357,23 @@ fn (mut a App) render_mipi_run(mut sb strings.Builder) {
 
 fn (mut a App) render_mipi_dump(mut sb strings.Builder) {
 	d := a.mipi_dump_dev
-	a.draw_chrome(mut sb, 'mipi regs', 'esc back to scan')
-	a.line(mut sb, ' \x1b[1mport ${d.port}  usid 0x${d.usid:02X}  man 0x${d.man_id:04X} (${d.vendor})\x1b[0m')
+	foot := if a.mipi_dump_ext {
+		'left/right page (${a.mipi_dump_page + 1}/8)  s std 0x00..1F  esc back'
+	} else {
+		'e ext dump 0x00..FF  esc back to scan'
+	}
+	mode_s := if a.mipi_dump_ext {
+		'EXT page ${a.mipi_dump_page + 1}/8'
+	} else {
+		'STD 0x00..0x1F'
+	}
+	a.draw_chrome(mut sb, 'mipi regs', foot)
+	a.line(mut sb, ' \x1b[1mport ${d.port}  usid 0x${d.usid:02X}  man 0x${d.man_id:04X} (${d.vendor})  [${mode_s}]\x1b[0m')
 	a.hr(mut sb)
 	a.line(mut sb, ' addr  +0 +1 +2 +3 +4 +5 +6 +7')
-	for base := 0; base < 32; base += 8 {
+	page_base := if a.mipi_dump_ext { a.mipi_dump_page * 32 } else { 0 }
+	for row_off := 0; row_off < 32; row_off += 8 {
+		base := page_base + row_off
 		mut row := ' 0x${base:02X}:'
 		for off := 0; off < 8; off++ {
 			idx := base + off
@@ -1092,6 +1387,139 @@ fn (mut a App) render_mipi_dump(mut sb strings.Builder) {
 	}
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2m0x1D=ProductID  0x1E=ManID[7:0]  0x1F=ManID[9:8]+USID\x1b[0m')
+}
+
+fn parse_erftx_bpi(lines []string) (u64, u64, bool) {
+	for l in lines {
+		if l.starts_with('+ERFTX:') {
+			parts := l.all_after('+ERFTX:').trim_space().split(',')
+			if parts.len >= 3 {
+				d1 := strconv.parse_uint(parts[2].trim_space(), 10, 64) or { 0 }
+				d2 := if parts.len >= 4 {
+					strconv.parse_uint(parts[3].trim_space(), 10, 64) or { 0 }
+				} else {
+					u64(0)
+				}
+				return d1, d2, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+fn (a App) dat_cmd() string {
+	if a.tuner.dat_on {
+		return 'AT+ERFIDX=0,${a.tuner.dat_idx}'
+	}
+	return 'AT+ERFIDX=0,-1'
+}
+
+fn (mut a App) run_bpi_read() {
+	a.status_msg = 'reading BPI (CFUN=0 -> EGCMD=53 -> ERFTX=12,1,0)...'
+	a.render()
+	a.modem.send('AT+CFUN=0', 2500, false)
+	a.modem.send('AT+EGCMD=53', 1500, false)
+	r := a.modem.send('AT+ERFTX=12,1,0', 1500, false)
+	d1, d2, ok := parse_erftx_bpi(r.lines)
+	if ok {
+		a.tuner.bpi_d1 = d1
+		a.tuner.bpi_d2 = d2
+		a.tuner.bpi_valid = true
+	}
+	a.log_lines << '> AT+ERFTX=12,1,0 -> ${ok_err(r.ok)}'
+	for l in r.lines {
+		a.log_lines << '  ${l}'
+	}
+	a.modem.send('AT+CFUN=1,1', 2500, false)
+	a.status_msg = if ok {
+		'BPI read OK (modem reset sent)'
+	} else {
+		'BPI read failed (modem reset sent)'
+	}
+}
+
+fn (mut a App) render_ant_tuner(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'antenna tuner', 'up/down dat  left/right change  enter set dat  b read bpi  esc menu')
+	a.line(mut sb, ' \x1b[1mDAT (Dynamic Antenna Tuning)\x1b[0m')
+	dat_s := if a.tuner.dat_on { 'ENABLE' } else { 'DISABLE (-1)' }
+	rows_txt := [
+		' dat mode  : < ${dat_s} >',
+		' dat index : < ${a.tuner.dat_idx} >  (0..15)',
+	]
+	for i, txt in rows_txt {
+		if i == a.tuner.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	a.line(mut sb, ' \x1b[2mcmd: ${a.dat_cmd()}\x1b[0m')
+	a.hr(mut sb)
+	a.line(mut sb, ' \x1b[1mBPI Pins (read-only, offline)\x1b[0m')
+	if a.tuner.bpi_valid {
+		a.line(mut sb, ' BPI1 : 0x${a.tuner.bpi_d1:08X}   BPI2 : 0x${a.tuner.bpi_d2:08X}')
+		mut hi := strings.new_builder(20)
+		mut lo := strings.new_builder(20)
+		for b := 31; b >= 16; b-- {
+			hi.write_u8(if (a.tuner.bpi_d1 & (u64(1) << u64(b))) != 0 { `1` } else { `0` })
+			if b % 4 == 0 && b > 16 {
+				hi.write_u8(` `)
+			}
+		}
+		for b := 15; b >= 0; b-- {
+			lo.write_u8(if (a.tuner.bpi_d1 & (u64(1) << u64(b))) != 0 { `1` } else { `0` })
+			if b % 4 == 0 && b > 0 {
+				lo.write_u8(` `)
+			}
+		}
+		a.line(mut sb, ' pin 31..16 : ${hi.str()}')
+		a.line(mut sb, ' pin 15..0  : ${lo.str()}')
+	} else {
+		a.line(mut sb, ' \x1b[2mpress [b] to read BPI pins (CFUN=0 -> EGCMD=53 -> CFUN=1,1)\x1b[0m')
+	}
+	if a.log_lines.len > 0 {
+		a.hr(mut sb)
+		max_l := a.rows - 15
+		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
+		for i := start; i < a.log_lines.len; i++ {
+			a.line(mut sb, ' ${a.log_lines[i]}')
+		}
+	}
+}
+
+fn (mut a App) handle_ant_tuner_key(k int) {
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_up, `k`, key_down, `j` {
+			a.tuner.field = 1 - a.tuner.field
+		}
+		key_left, `h` {
+			if a.tuner.field == 0 {
+				a.tuner.dat_on = !a.tuner.dat_on
+			} else {
+				a.tuner.dat_idx = if a.tuner.dat_idx > 0 { a.tuner.dat_idx - 1 } else { 15 }
+			}
+		}
+		key_right, `l` {
+			if a.tuner.field == 0 {
+				a.tuner.dat_on = !a.tuner.dat_on
+			} else {
+				a.tuner.dat_idx = (a.tuner.dat_idx + 1) % 16
+			}
+		}
+		`y`, `Y`, key_enter {
+			cmd := a.dat_cmd()
+			r := a.modem.send(cmd, 2000, false)
+			a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
+			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+		}
+		`b`, `B` {
+			a.run_bpi_read()
+		}
+		else {}
+	}
 }
 
 // RfDesenseTxTestBase$1.smali order: channel, afc, band, tsc, pcl, pattern
@@ -1258,12 +1686,15 @@ fn (mut a App) render() {
 		.rf_live { a.render_rf_live(mut sb) }
 		.chlock { a.render_chlock(mut sb) }
 		.antenna { a.render_antenna(mut sb) }
+		.force_tx { a.render_force_tx(mut sb) }
 		.band_5g { a.render_band_5g(mut sb) }
 		.band_select { a.render_band_select(mut sb) }
+		.rx_mimo { a.render_rx_mimo(mut sb) }
 		.probe { a.render_log_view(mut sb, 'device probe', 'r refresh  esc menu') }
 		.mipi_cfg { a.render_mipi_cfg(mut sb) }
 		.mipi_run { a.render_mipi_run(mut sb) }
 		.mipi_dump { a.render_mipi_dump(mut sb) }
+		.ant_tuner { a.render_ant_tuner(mut sb) }
 		.gsm_tx { a.render_gsm_tx(mut sb) }
 		.lte_tx { a.render_tx(mut sb, false) }
 		.nr_tx { a.render_tx(mut sb, true) }
@@ -1399,6 +1830,14 @@ fn (mut a App) refresh_band_5g() {
 			a.b5_ca_on = if val == '1' { 1 } else { 0 }
 		}
 	}
+	r_hp := a.modem.send('AT+ESBP=7,"SBP_HPUE"', 1200, false)
+	for l in r_hp.lines {
+		a.b5_info << l
+		if l.starts_with('+ESBP:') {
+			val := l.all_after('+ESBP:').trim_space()
+			a.b5_hpue = if val == '1' { 1 } else { 0 }
+		}
+	}
 	r3 := a.modem.send('AT+EPBSE?', 1200, false)
 	for l in r3.lines {
 		a.b5_info << l
@@ -1423,6 +1862,7 @@ fn (mut a App) run_probe_view() {
 		'AT+EGMC=0,"rx_mimo_set"',
 		'AT+EMMCHLCK?',
 		'AT+E5GOPT?',
+		'AT+ESBP=7,"SBP_HPUE"',
 		'AT+CESQ',
 		'AT+CSQ',
 	]
@@ -1497,26 +1937,53 @@ fn (mut a App) run_mipi_scan() {
 	}
 }
 
-fn (mut a App) run_mipi_dump(dev MipiDevice) {
+fn (mut a App) run_mipi_dump(dev MipiDevice, ext bool) {
+	count := if ext { 256 } else { 32 }
+	rw_type := if ext { 1 } else { 0 }
 	a.mipi_dump_dev = dev
-	a.mipi_dump_regs = []int{len: 32, init: -1}
+	a.mipi_dump_ext = ext
+	a.mipi_dump_page = 0
+	a.mipi_dump_regs = []int{len: count, init: -1}
 	a.view = .mipi_dump
-	a.status_msg = 'reading 0x00..0x1F (CFUN=0 -> EGCMD=53)...'
+	a.status_msg = if ext {
+		'reading EXT 0x00..0xFF (esc to abort)...'
+	} else {
+		'reading 0x00..0x1F (CFUN=0 -> EGCMD=53)...'
+	}
 	a.render()
 
 	a.modem.send('AT+CFUN=0', 2500, false)
 	a.modem.send('AT+EGCMD=53', 1500, false)
-	for reg := 0; reg < 32; reg++ {
-		r := a.modem.send('AT+ERFTX=12,0,0,${dev.port},0,${dev.usid},${reg}', 700, false)
+	mut aborted := false
+	for reg := 0; reg < count; reg++ {
+		if ext && reg % 8 == 0 {
+			k := C.ms_stdin_read_key(1)
+			if k == key_esc || k == key_ctrl_c || k == `q` {
+				aborted = true
+				break
+			}
+		}
+		r := a.modem.send('AT+ERFTX=12,0,0,${dev.port},${rw_type},${dev.usid},${reg}', 700, false)
 		if v := parse_erftx_val(r.lines) {
 			a.mipi_dump_regs[reg] = v
 		}
 		if reg % 8 == 7 {
+			if ext {
+				a.mipi_dump_page = reg / 32
+				a.status_msg = 'reading EXT 0x${reg:02X}/0xFF (esc to abort)...'
+			}
 			a.render()
 		}
 	}
 	a.modem.send('AT+CFUN=1,1', 2500, false)
-	a.status_msg = 'dump complete (modem reset sent)'
+	if ext {
+		a.mipi_dump_page = 0
+	}
+	a.status_msg = if aborted {
+		'dump aborted (modem reset sent)'
+	} else {
+		'dump complete (modem reset sent)'
+	}
 }
 
 fn (mut a App) switch_port() {
@@ -1580,28 +2047,36 @@ fn (mut a App) handle_key(k int) {
 							a.refresh_antenna()
 						}
 						3 {
+							a.ftx.field = 0
+							a.view = .force_tx
+						}
+						4 {
 							a.b5_field = 0
 							a.view = .band_5g
 							a.refresh_band_5g()
 						}
-						4 { a.run_probe_view() }
-						5 { a.view = .mipi_cfg }
-						6 {
+						5 { a.run_probe_view() }
+						6 { a.view = .mipi_cfg }
+						7 {
+							a.tuner.field = 0
+							a.view = .ant_tuner
+						}
+						8 {
 							a.gsm_field = 0
 							a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
 							a.view = .gsm_tx
 						}
-						7 {
+						9 {
 							a.tx_field = 0
 							a.view = .lte_tx
 						}
-						8 {
+						10 {
 							a.tx_field = 0
 							a.view = .nr_tx
 						}
-						9 { a.view = .digrf }
-						10 { a.view = .console }
-						11 { a.view = .reset_confirm }
+						11 { a.view = .digrf }
+						12 { a.view = .console }
+						13 { a.view = .reset_confirm }
 						else {}
 					}
 				}
@@ -1739,23 +2214,33 @@ fn (mut a App) handle_key(k int) {
 				else {}
 			}
 		}
+		.force_tx {
+			a.handle_force_tx_key(k)
+		}
 		.band_5g {
 			match k {
-				key_up, `k`, key_down, `j` {
-					a.b5_field = 1 - a.b5_field
+				key_up, `k` {
+					a.b5_field = if a.b5_field > 0 { a.b5_field - 1 } else { 2 }
+				}
+				key_down, `j` {
+					a.b5_field = (a.b5_field + 1) % 3
 				}
 				key_left, `h` {
 					if a.b5_field == 0 {
 						a.b5_opt_i = if a.b5_opt_i > 0 { a.b5_opt_i - 1 } else { opt_5g_modes.len - 1 }
-					} else {
+					} else if a.b5_field == 1 {
 						a.b5_ca_on = 1 - a.b5_ca_on
+					} else {
+						a.b5_hpue = 1 - a.b5_hpue
 					}
 				}
 				key_right, `l` {
 					if a.b5_field == 0 {
 						a.b5_opt_i = (a.b5_opt_i + 1) % opt_5g_modes.len
-					} else {
+					} else if a.b5_field == 1 {
 						a.b5_ca_on = 1 - a.b5_ca_on
+					} else {
+						a.b5_hpue = 1 - a.b5_hpue
 					}
 				}
 				key_enter {
@@ -1763,8 +2248,12 @@ fn (mut a App) handle_key(k int) {
 						cmd := 'AT+E5GOPT=${opt_5g_modes[a.b5_opt_i][0]}'
 						r := a.modem.send(cmd, 2000, false)
 						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
-					} else {
+					} else if a.b5_field == 1 {
 						cmd := 'AT+ECASW=${a.b5_ca_on}'
+						r := a.modem.send(cmd, 2000, false)
+						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+					} else {
+						cmd := 'AT+ESBP=5,"SBP_HPUE",${a.b5_hpue}'
 						r := a.modem.send(cmd, 2000, false)
 						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 					}
@@ -1777,6 +2266,11 @@ fn (mut a App) handle_key(k int) {
 					a.view = .band_select
 					a.load_band_select()
 				}
+				`m`, `M` {
+					a.mimo.field = 0
+					a.view = .rx_mimo
+					a.refresh_rx_mimo()
+				}
 				key_esc, `q` {
 					a.view = .menu
 				}
@@ -1785,6 +2279,9 @@ fn (mut a App) handle_key(k int) {
 		}
 		.band_select {
 			a.handle_band_select_key(k)
+		}
+		.rx_mimo {
+			a.handle_rx_mimo_key(k)
 		}
 		.probe {
 			match k {
@@ -1828,7 +2325,7 @@ fn (mut a App) handle_key(k int) {
 				}
 				`d`, `D` {
 					if a.mipi_done && a.mipi_devs.len > 0 && a.mipi_sel < a.mipi_devs.len {
-						a.run_mipi_dump(a.mipi_devs[a.mipi_sel])
+						a.run_mipi_dump(a.mipi_devs[a.mipi_sel], false)
 					}
 				}
 				`r` {
@@ -1841,9 +2338,35 @@ fn (mut a App) handle_key(k int) {
 			}
 		}
 		.mipi_dump {
-			if k == key_esc || k == `q` {
-				a.view = .mipi_run
+			match k {
+				key_esc, `q` {
+					a.view = .mipi_run
+				}
+				`e`, `E` {
+					if !a.mipi_dump_ext {
+						a.run_mipi_dump(a.mipi_dump_dev, true)
+					}
+				}
+				`s`, `S` {
+					if a.mipi_dump_ext {
+						a.run_mipi_dump(a.mipi_dump_dev, false)
+					}
+				}
+				key_left, `h` {
+					if a.mipi_dump_ext {
+						a.mipi_dump_page = if a.mipi_dump_page > 0 { a.mipi_dump_page - 1 } else { 7 }
+					}
+				}
+				key_right, `l` {
+					if a.mipi_dump_ext {
+						a.mipi_dump_page = (a.mipi_dump_page + 1) % 8
+					}
+				}
+				else {}
 			}
+		}
+		.ant_tuner {
+			a.handle_ant_tuner_key(k)
 		}
 		.gsm_tx {
 			a.handle_gsm_key(k)
