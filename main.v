@@ -1259,7 +1259,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		1 {
-			// Safe read-only EGMC queries (avoids L4C/L1 deadlocks)
+			// Safe(mayybee!) read-only EGMC queries (avoids L4C/L1 deadlocks)
 			cmds = [
 				'AT+EGMC=0,"query_rf_cal_chksum"',
 				'AT+EGMC=0,"query_rf_cal_status"',
