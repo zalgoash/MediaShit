@@ -636,7 +636,7 @@ mut:
 	// Extended diagnostics
 	diag DiagState
 
-	// New diagnostic & control modules
+	// New diagnostic & control modules (hacky way, so they r beta)
 	rfs  RfScanState
 	net  NetCtrlState
 	egmc EgmcCtrlState
