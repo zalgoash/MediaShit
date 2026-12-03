@@ -9,12 +9,21 @@ enum View {
 	preflight
 	menu
 	rf_live
+	diag
+	rf_scan
 	chlock
+	net_ctrl
 	antenna
 	force_tx
 	band_5g
 	band_select
 	rx_mimo
+	egmc_ctrl
+	ims_pdn
+	sbp_sim
+	pwr_misc
+	tpc_ctrl
+	iq_sniffer
 	probe
 	mipi_cfg
 	mipi_run
@@ -24,6 +33,7 @@ enum View {
 	lte_tx
 	nr_tx
 	digrf
+	dhl_inject
 	console
 	reset_confirm
 }
@@ -47,8 +57,8 @@ struct GsmPreset {
 	label   string
 	band    int
 	ch      int
-	pcl_min int // lower PCL = higher power
-	pcl_max int // highest PCL = minimum TX power
+	pcl_min int
+	pcl_max int
 }
 
 struct MaskOpt {
@@ -111,7 +121,379 @@ mut:
 	bpi_valid bool
 }
 
+struct DiagState {
+mut:
+	tab    int
+	scroll int
+	lines  []string
+	cache  [7][]string
+	loaded [7]bool
+}
+
+struct DhlInjectState {
+mut:
+	field      int
+	cat_i      int
+	preset_i   int
+	custom_str string = 'NL1_RX_DSP_FORCE_LOG_ON'
+	arg_str    string = '0'
+}
+
+struct RfScanState {
+mut:
+	mode_i int
+	rat_i  int
+	band   string = '3'
+	scroll int
+	lines  []string
+}
+
+struct NetCtrlState {
+mut:
+	field   int
+	rat_i   int = 6
+	eemode  int
+	egtype  int
+	efd     int
+	ecamp   int
+	edrat   int
+	info    []string
+}
+
+struct EgmcCtrlState {
+mut:
+	field  int
+	key_i  int
+	custom string
+	args   string = '1'
+	scroll int
+}
+
+struct ImsPdnState {
+mut:
+	tab     int
+	field   int
+	volte   int = 1
+	ims_ps  int = 1
+	hvolte  int
+	roam    int
+	scroll  int
+	lines   []string
+}
+
+struct SbpSimState {
+mut:
+	tab     int
+	field   int
+	key_i   int
+	custom  string
+	val_str string = '1'
+	scroll  int
+	lines   []string
+}
+
+struct PwrMiscState {
+mut:
+	field   int
+	fd_mode int
+	edrx    string = '0'
+	slp     int
+	scroll  int
+	lines   []string
+}
+
+struct TpcCtrlState {
+mut:
+	field   int
+	path    int
+	pa_idx  int
+	rf_idx  int
+	gbb2    int
+	pwr_lim string = '23'
+	scroll  int
+}
+
+struct IqSnifferState {
+mut:
+	field    int
+	ant_path int
+	node     int
+	pci      string = '0'
+	crnti    string = '65535'
+	rsrp_lo  string = '-120'
+	rsrp_hi  string = '-60'
+	tx_dump  int
+}
+
 const band_rat_names = ['GSM', 'UMTS', 'LTE', 'NR']
+
+const diag_tabs = [
+	'RF/CA',
+	'EGMC',
+	'Net/Reg',
+	'IMS/PDN',
+	'SIM/SBP',
+	'Pwr/L1',
+	'Syntax',
+]
+
+const ant_targets = ['LTE (rx_path)', 'NR (nr_rx_path)']
+
+const dhl_cats = ['All', 'RX/IQ', 'Sniffer', 'TPC/PWR', 'TXDFE', 'CTRL/RRM']
+
+// md1rom: NL1 inject table
+const dhl_presets = [
+	'NL1_MT_SET_ENABLE_DISABLE',
+	'NL1_NBI_FORCE_FILTER_TYPE',
+	'NL1_RX_AFC_FIX_GAIN',
+	'NL1_RX_DSP_FORCE_LOG_ON',
+	'NL1_RX_DSP_INJECT_MSG_ID_',
+	'NL1_RX_SYNC_FORCE_IDLE_N_ASYNC',
+	'NL1_RX_SYNC_FORCE_CONN_N_ASYNC',
+	'NL1_RX_SYNC_FORCE_NREGULAR_MODE',
+	'NL1_RX_DB_FORCE_HIGH_SPEED_FLAG',
+	'NL1_RX_FWS_SET_BLER_OFF_THRESHOLD',
+	'NL1_RX_FWS_SET_BLER_ON_THRESHOLD',
+	'NL1_RX_FWS_SET_SNR_OFF_THRESHOLD',
+	'NL1_RX_FWS_SET_SNR_ON_THRESHOLD',
+	'NL1_RX_FWS_SET_STATIC_FLAG_EN',
+	'NL1_RX_IQ_CAPTURE_SET_MD_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_MD_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_ONE_SHOT_FOE_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_ONE_SHOT_FOE_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_AR_COMB_UNIF_SNR_LOW_THRESH',
+	'NL1_RX_IQ_CAPTURE_SET_AR_COMB_UNIF_SNR_HIGH_THRES',
+	'NL1_RX_IQ_CAPTURE_SET_PCI_LSB',
+	'NL1_RX_IQ_CAPTURE_SET_PCI_MSB',
+	'NL1_RX_IQ_CAPTURE_SET_AFC_MODE_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_AFC_MODE_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_DMRS_SNR_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_DMRS_SNR_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSSI_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSSI_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSRP_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSRP_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSSI_DIFF_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSSI_DIFF_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSRP_DIFF_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_RSRP_DIFF_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_SNR_DIFF_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_SNR_DIFF_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_MAX_SSB_SNR_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_MAX_SSB_SNR_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_MAX_TRS_SNR_LOW_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_MAX_TRS_SNR_HIGH_THRESHOLD',
+	'NL1_RX_IQ_CAPTURE_SET_CONDITIONAL_TRIG_VALID',
+	'NL1_RX_IQ_CAPTURE_SET_CONDITIONAL_STOP',
+	'NL1_RX_IQ_CAPTURE_RESET',
+	'NL1_RX_SNIFFER_CRNTI_LOWER_BYTE',
+	'NL1_RX_SNIFFER_CRNTI_UPPER_BYTE',
+	'NL1_RX_SNIFFER_CHECK_TH_NUMERATOR_LB',
+	'NL1_RX_SNIFFER_CHECK_TH_NUMERATOR_UB',
+	'NL1_RX_SNIFFER_CHECK_TH_DENOMINATOR_LB',
+	'NL1_RX_SNIFFER_CHECK_TH_DENOMINATOR_UB',
+	'NL1_TPC_FIXGAIN_PA_IDX_PATH_0',
+	'NL1_TPC_FIXGAIN_PA_IDX_PATH_1',
+	'NL1_TPC_FIXGAIN_PA_IDX_PATH_2',
+	'NL1_TPC_FIXGAIN_RF_IDX_PATH_0',
+	'NL1_TPC_FIXGAIN_RF_IDX_PATH_1',
+	'NL1_TPC_FIXGAIN_RF_IDX_PATH_2',
+	'NL1_TPC_FIXGAIN_GBB2_PATH_0',
+	'NL1_TPC_FIXGAIN_GBB2_PATH_1',
+	'NL1_TPC_FIXGAIN_GBB2_PATH_2',
+	'NL1_TPC_NORMAL_INCREASE_DB_PATH_0',
+	'NL1_TPC_NORMAL_INCREASE_DB_PATH_1',
+	'NL1_TPC_NORMAL_INCREASE_DB_PATH_2',
+	'NL1_TPC_NORMAL_DECREASE_DB_PATH_0',
+	'NL1_TPC_NORMAL_DECREASE_DB_PATH_1',
+	'NL1_TPC_NORMAL_DECREASE_DB_PATH_2',
+	'NL1_TPC_FORCE_NORMAL_MODE',
+	'NL1_TPC_FORCE_FIXGAIN_MODE',
+	'NL1_TPC_FORCE_APT_MODE_PATH_0',
+	'NL1_TPC_FORCE_DPD_MODE_PATH_1',
+	'NL1_TPC_FORCE_ET_MODE_PATH_2',
+	'NL1_TPC_CLOSE_LOOP_STATUS',
+	'NL1_TPC_ENDC_DPS_STATUS',
+	'NL1_TPC_TTI_BOUNDARY_AHEAD',
+	'NL1_TPC_TTI_BOUNDARY_DELAY',
+	'NL1_TPC_TXDFE_TTI_BOUNDARY_AHEAD_PRACH',
+	'NL1_TPC_TXDFE_TTI_BOUNDARY_AHEAD_NONPRACH',
+	'NL1_TPC_TXDFE_TTI_BOUNDARY_DELAY_PRACH',
+	'NL1_TPC_TXDFE_TTI_BOUNDARY_DELAY_NONPRACH',
+	'NL1_TPC_TIMING_15K',
+	'NL1_TPC_TIMING_30K',
+	'NL1_TPC_TIMING_60K',
+	'NL1_TPC_TIMING_ETM_PRELOAD',
+	'NL1_TPC_TIMING_ETM_TRIGGER',
+	'NL1_TPC_TIMING_PA_PRELOAD',
+	'NL1_TPC_TIMING_PA_TRIGGER',
+	'NL1_TPC_TIMING_BPI',
+	'NL1_TPC_TIMING_APC',
+	'NL1_TPC_TIMING_PGA',
+	'NL1_TPC_TIMING_GBB2',
+	'NL1_TPC_TIMING_PGA_CFG',
+	'NL1_TPC_TIMING_TXET',
+	'NL1_TPC_TIMING_PMIC',
+	'NL1_TXDFE_DUMP_BBL',
+	'NL1_TXDFE_DUMP_RFP',
+	'NL1_TXDFE_DUMP_P',
+	'NL1_TXDFE_DUMP_D',
+	'NL1_TXDFE_DUMP_PUSCH',
+	'NL1_TXDFE_DUMP_PRACH',
+	'NL1_TXDFE_DUMP_PUCCH_SRS',
+	'NL1_CTRL_DL_MAX_MIMO_LAYER',
+	'NL1_CTRL_UL_MAX_MIMO_LAYER',
+	'NL1_CTRL_SET_AFC_SERVING_CELL',
+	'NL1_CTRL_RLM_FORCE_ENABLE',
+	'NL1_CTRL_TRIGGER_RA_AFTER_TA_EXPIRED_IN_VC',
+	'NL1_CTRL_BM_FORCE_TRS_AR_SERV_BEAM',
+	'NL1_CTRL_BM_FORCE_HST_FLAG',
+	'NL1_CTRL_NRRC_FULL_BUFFER_LOG',
+	'NL1_TXPWR_ADJ_DIS',
+	'NL1_TXPWR_BYPASS_AMPR',
+	'NL1_TXPWR_ENABLE_AMPR',
+	'NL1_TXPWR_ADJ_AMPR',
+	'NL1_TXPWR_FIX_PL',
+	'NL1_TXPWR_FIX_PL_DIS',
+	'NL1_TX_SRS_MAC_CE',
+	'NL1_TX_SRS_AS_1T2R',
+	'NL1_TX_CH_ARB_COVERAGE_EXTENSION_MODE',
+	'NL1_RRM_PHYTEST',
+	'NL1_RRM_FORCE_HST_MODE',
+	'NL1_RRM_FORCE_BOP_GEAR',
+	'NL1_CS_THRESHOLD',
+	'NL1_CS_PHYTEST',
+	'NL1_RFD_ENABLE_SA_HPUE',
+	'NL1_RFD_ENABLE_NSA_HPUE',
+	'NL1_RFD_HPUE_SWITCH_TO_DEFAULT',
+	'NL1_RFD_SRS_AS_SCENARIO_TIMING',
+	'NL1_RXDFE_SET_IQ_DUMP_ANT_PATH',
+	'NL1_RXDFE_SET_IQ_DUMP_NODE',
+	'NL1_RXDFE_TRIGGER_IQ_DUMP',
+	'NL1_RXDFE_PCC_WA_CC_I',
+	'NL1_TX_ROBUST_MODEM_MODE',
+	'NL1_TX_FORCE_CDD_DISABLE',
+	'NL1_TX_FORCE_CDD_ENABLE',
+	'NL1_LPATH_EXTRA_ALLOC_0',
+	'NL1_LPATH_EXTRA_ALLOC_1',
+	'NL1_LPATH_EXTRA_ALLOC_2',
+]
+
+// md1rom: EGMC key table
+const egmc_keys = [
+	'rx_path',
+	'nr_rx_path',
+	'rx_mimo_set',
+	'sb_mimo_set',
+	'sb_4rx_set',
+	'lte_tx',
+	'lte_tdd_tx_rx',
+	'lte_simul_utas_swap',
+	'l_utas_query',
+	'n_utas_query',
+	'utas_query_ant_port',
+	'wcdma_utas',
+	'gsm_utas',
+	'c2k_utas',
+	'tds_utas',
+	'gsm_set_txrx_ant',
+	'nr_lpwr',
+	'NrRssi',
+	'NrFetchTxPwr',
+	'NrFetchTxRx',
+	'errc_feature_get',
+	'errc_feature_set',
+	'nrrc_feature_get',
+	'nrrc_feature_set',
+	'errc_data_inactive_timer',
+	'nrrc_data_inactive_timer',
+	'endc_deactivation',
+	'endc_cell',
+	'nr_map',
+	'sa_silence',
+	'nwsel_search_scope',
+	'bgsrch_slp_setting',
+	'bgsrch_slp_delta',
+	'vonr_early_conn_rel',
+	'ims_early_conn_rel',
+	'ims_req_hps',
+	'ims_call',
+	'ims_ecc_guard_timer',
+	'ims_srvcc_enable',
+	'non_data_sim_ignore_ps_paging',
+	'stk_call_over_ims',
+	'ecc_redial_notify',
+	'rrc_local_release',
+	'ssac_reselect',
+	'delay_budget_rpt',
+	'priority_band',
+	'priority_band_enh',
+	'max_pwr_limit',
+	'sar_scenario_all',
+	'sar_scenario_by_ant',
+	'g5_pingpong_detection',
+	'elevator_mode',
+	'ant_test_to_realsim',
+	'etm_set_hfp_fpwm',
+	'cdma_support_query',
+	'cdma_support_set',
+	'query_rf_cal_chksum',
+	'query_rf_cal_status',
+	'ue_cap_query',
+	'lte_fetch_pd_report',
+	'npt_rf_scan',
+	'npt_rf_scan_ds',
+	'dhl_inject_string',
+	'dhl_ondemand_dump',
+	'boot_download_mode',
+]
+
+// md1rom: +ESBP / +ECFGGET keys
+const sbp_cfg_keys = [
+	'SBP_HPUE',
+	'mtk_ct_volte_support',
+	'sms_over_ip',
+	'sms_over_sgs',
+	'SBP_VONR',
+	'SBP_NR_SA_DISABLE',
+	'SBP_DISABLE_DISPLAY_ROAMING',
+	'SBP_OP09_SIM_LOCK',
+	'SBP_SDM_ALWAYS_CS_WHEN_2G',
+	'SBP_IMS_ENABLE',
+]
+
+const erat_modes = [
+	['0', 'GSM only'],
+	['1', 'UMTS only'],
+	['2', 'GSM + UMTS'],
+	['3', 'LTE only'],
+	['4', 'LTE + GSM'],
+	['5', 'LTE + UMTS'],
+	['6', 'LTE + UMTS + GSM'],
+	['7', 'NR only'],
+	['8', 'NR + LTE'],
+	['10', 'NR + LTE + UMTS'],
+	['11', 'NR + LTE + GSM'],
+	['12', 'NR + LTE + UMTS + GSM'],
+	['14', 'Auto / Full'],
+]
+
+const rf_scan_modes = [
+	'Serving & Neighbor (ECELL / ENBR)',
+	'CA & Bandwidth (ECAINFO / ELTEBWINFO)',
+	'Band RSSI Scan (ERFSCAN)',
+	'TX/RX Signal Detail (ERXRSSI / ETXPWR)',
+]
+
+const tx_dump_nodes = [
+	'NL1_TXDFE_DUMP_BBL',
+	'NL1_TXDFE_DUMP_RFP',
+	'NL1_TXDFE_DUMP_P',
+	'NL1_TXDFE_DUMP_D',
+	'NL1_TXDFE_DUMP_PUSCH',
+	'NL1_TXDFE_DUMP_PRACH',
+	'NL1_TXDFE_DUMP_PUCCH_SRS',
+]
 
 const rx_mimo_labels = [
 	'Feature enable',
@@ -135,7 +517,7 @@ const tas_modes = ['Disable', 'Enable', 'Read']
 
 const tas_scopes = ['By band (temp)', 'By RAT (NVRAM!)']
 
-// RfDesenseService.java & RfDesenseGsmPowerControl.java values
+// EngineerMode: RfDesenseService
 const gsm_presets = [
 	GsmPreset{'GSM 850   ch 190', 128, 190, 12, 19},
 	GsmPreset{'GSM 900   ch  62', 2, 62, 12, 19},
@@ -160,7 +542,7 @@ const nr_presets = [
 	BandPreset{'n78  3500.0 MHz', 78, 3500000, 0},
 ]
 
-// ChannelLock.java RAT codes
+// EngineerMode: ChannelLock
 const chlock_rats = [
 	['LTE', '7'],
 	['NR', '11'],
@@ -168,14 +550,13 @@ const chlock_rats = [
 	['GSM', '0'],
 ]
 
-// ChannelLock.java lockMode options
 const chlock_modes = [
 	'Unchanged',
 	'Idle only (0)',
 	'Idle + Connected (3)',
 ]
 
-// AntennaActivity.java valid 4Rx masks
+// EngineerMode: AntennaActivity
 const ant_4rx_masks = [
 	MaskOpt{15, 'all 4 (Rx0+1+2+3)'},
 	MaskOpt{1, 'Rx0 only'},
@@ -205,10 +586,19 @@ const opt_5g_modes = [
 
 const menu_items = [
 	['Live RF monitor', 'safe'],
+	['Extended diag (7 tabs - BETA, CAN FREEZE ATCI)', 'safe'],
+	['RF scan & neighbor cells', 'safe'],
 	['Channel lock', 'config'],
-	['Antenna RX control', 'config'],
+	['RAT / Mode / FastDormancy', 'config'],
+	['Antenna RX control (LTE/NR)', 'config'],
 	['Force TX ant (TAS)', 'config'],
-	['5G / CA / Bands', 'config'],
+	['5G / CA / Bands / TestSIM', 'config'],
+	['EGMC feature explorer', 'config'],
+	['IMS / VoLTE / PDN inspector', 'safe'],
+	['SBP / Cfg / SIM & Lock', 'config'],
+	['Power / Thermal / L1 misc', 'safe'],
+	['TPC & TX power control', 'exp'],
+	['IQ capture & Sniffer setup', 'exp'],
 	['Probe device', 'safe'],
 	['MIPI RFFE bus scan', 'offline'],
 	['Antenna tuner (BPI/DAT)', 'offline'],
@@ -216,21 +606,23 @@ const menu_items = [
 	['LTE single-tone TX', 'offline'],
 	['NR single-tone TX', 'offline'],
 	['DigRF loopback', 'offline'],
+	['DHL / NL1 inject helper', 'exp'],
 	['Raw AT console', 'direct'],
 	['Reset modem', 'offline'],
 ]
 
 struct App {
 mut:
-	modem      Modem
-	sup        DeviceSupport
-	view       View = .preflight
-	cols       int = 80
-	rows       int = 24
-	running    bool = true
-	menu_idx   int
-	status_msg string
-	log_lines  []string
+	modem       Modem
+	sup         DeviceSupport
+	view        View = .preflight
+	cols        int  = 80
+	rows        int  = 24
+	running     bool = true
+	menu_idx    int
+	menu_scroll int
+	status_msg  string
+	log_lines   []string
 
 	// RF monitor
 	rf_snap      SignalSnap
@@ -241,6 +633,19 @@ mut:
 	rf_paused    bool
 	rf_last_poll i64
 
+	// Extended diagnostics
+	diag DiagState
+
+	// New diagnostic & control modules
+	rfs  RfScanState
+	net  NetCtrlState
+	egmc EgmcCtrlState
+	ims  ImsPdnState
+	sbp  SbpSimState
+	pwr  PwrMiscState
+	tpc  TpcCtrlState
+	iqs  IqSnifferState
+
 	// Channel lock
 	cl_field   int
 	cl_rat_i   int
@@ -250,23 +655,26 @@ mut:
 	cl_mode_i  int
 	cl_state   ChannelLockState
 
-	// Antenna RX path control
+	// Antenna RX path control (LTE / NR)
 	ant_field   int
+	ant_target  int
 	ant_force   bool
 	ant_2rx_i   int
 	ant_4rx_i   int
 	ant_current string
+	ant_rssi    string
 	ftx         ForceTxState
 	tuner       TunerState
 
-	// 5G / CA
-	b5_field int
-	b5_opt_i int = 2
-	b5_ca_on int = 1
-	b5_hpue  int
-	b5_info  []string
-	bs       BandState
-	mimo     RxMimoState
+	// 5G / CA / TestSIM
+	b5_field   int
+	b5_opt_i   int = 2
+	b5_ca_on   int = 1
+	b5_hpue    int
+	b5_testsim int
+	b5_info    []string
+	bs         BandState
+	mimo       RxMimoState
 
 	// MIPI state
 	mipi_max_port  int = 1
@@ -280,17 +688,21 @@ mut:
 	mipi_dump_page int
 
 	// TX state
-	tx_active ActiveTx = .idle
-	tx_field  int
-	gsm_field int
-	gsm_idx   int
-	gsm_pcl   int = 19
-	gsm_tsc   int
-	gsm_pat   int
-	lte_idx   int
-	lte_power int = -40
-	nr_idx    int
-	nr_power  int = -40
+	tx_active  ActiveTx = .idle
+	tx_field   int
+	tx_thermal string
+	gsm_field  int
+	gsm_idx    int
+	gsm_pcl    int = 19
+	gsm_tsc    int
+	gsm_pat    int
+	lte_idx    int
+	lte_power  int = -40
+	nr_idx     int
+	nr_power   int = -40
+
+	// DHL / NL1 inject helper
+	dhl DhlInjectState
 
 	// Raw console
 	con_input  string
@@ -348,6 +760,267 @@ fn meter_bar(val int, min_v int, max_v int, width int) string {
 	span := if max_v > min_v { max_v - min_v } else { 1 }
 	filled := ((v - min_v) * width) / span
 	return '[' + rep(`#`, filled) + rep(`-`, width - filled) + ']'
+}
+
+fn (mut a App) export_lines(tag string, lines []string) {
+	if lines.len == 0 {
+		a.status_msg = 'nothing to export'
+		return
+	}
+	ts := time.now().unix()
+	path := '/sdcard/mediashit_${tag}_${ts}.txt'
+	os.write_file(path, lines.join('\n') + '\n') or {
+		a.status_msg = 'save failed: ${err.msg()}'
+		return
+	}
+	a.status_msg = 'saved -> ${path}'
+}
+
+fn decode_erat_name(code int) string {
+	return match code {
+		0 { 'GSM' }
+		1 { 'UMTS' }
+		2 { 'GSM+UMTS' }
+		3 { 'LTE' }
+		4 { 'LTE+GSM' }
+		5 { 'LTE+UMTS' }
+		6 { 'LTE+UMTS+GSM' }
+		7 { 'NR' }
+		8 { 'NR+LTE' }
+		10 { 'NR+LTE+UMTS' }
+		11 { 'NR+LTE+GSM' }
+		12 { 'NR+LTE+UMTS+GSM' }
+		14 { 'Auto' }
+		else { 'RAT(${code})' }
+	}
+}
+
+fn decode_reg_stat(s int) string {
+	return match s {
+		0 { 'Unreg' }
+		1 { 'Home' }
+		2 { 'Searching' }
+		3 { 'Denied' }
+		4 { 'Unknown' }
+		5 { 'Roaming' }
+		else { 'Stat(${s})' }
+	}
+}
+
+fn decode_act_name(a int) string {
+	return match a {
+		0 { 'GSM' }
+		2 { 'UTRAN' }
+		3 { 'EDGE' }
+		4 { 'HSDPA' }
+		5 { 'HSUPA' }
+		6 { 'HSPA+' }
+		7 { 'LTE' }
+		11, 12, 13 { 'NR' }
+		else { 'AcT(${a})' }
+	}
+}
+
+fn decode_lte_bw(idx int) string {
+	return match idx {
+		0 { '1.4 MHz' }
+		1 { '3 MHz' }
+		2 { '5 MHz' }
+		3 { '10 MHz' }
+		4 { '15 MHz' }
+		5 { '20 MHz' }
+		else { '${idx}' }
+	}
+}
+
+fn fmt_temp_c(v int) string {
+	if v > 1000 || v < -1000 {
+		return '${f64(v) / 1000.0:.1f} C'
+	}
+	if v > 150 || v < -150 {
+		return '${f64(v) / 10.0:.1f} C'
+	}
+	return '${v} C'
+}
+
+fn format_at_lines(cmd string, raw []string) []string {
+	mut out := []string{}
+	for l in raw {
+		if l.starts_with('+ETHERMAL:') {
+			p := l.all_after('+ETHERMAL:').replace(' ', '').split(',')
+			if p.len >= 2 {
+				t0 := parse_i32_def(p[0], 0)
+				t1 := parse_i32_def(p[1], 0)
+				out << '  Thermal   : zone0=${fmt_temp_c(t0)}  zone1=${fmt_temp_c(t1)}'
+				continue
+			}
+		} else if l.starts_with('+ERXRSSI:') {
+			p := l.all_after('+ERXRSSI:').replace(' ', '').split(',')
+			mut segs := []string{}
+			for i, v_s in p {
+				v := parse_i32_def(v_s, -32768)
+				if v > -200 && v < 50 {
+					segs << 'Rx${i}=${v}dBm'
+				} else {
+					segs << 'Rx${i}=n/a'
+				}
+			}
+			if segs.len > 0 {
+				out << '  RX RSSI   : ' + segs.join(' | ')
+				continue
+			}
+		} else if l.starts_with('+ETXPWR:') {
+			p := l.all_after('+ETXPWR:').replace(' ', '').split(',')
+			if p.len >= 2 {
+				rat := parse_i32_def(p[0], -1)
+				pwr := parse_i32_def(p[1], 0)
+				out << '  TX Power  : ${decode_act_name(rat)}  pwr=${pwr} dBm'
+				continue
+			}
+		} else if l.starts_with('+ERAT:') {
+			p := l.all_after('+ERAT:').replace(' ', '').split(',')
+			if p.len >= 1 && !p[0].starts_with('(') {
+				m := parse_i32_def(p[0], -1)
+				pref := if p.len >= 2 { ' pref=${decode_erat_name(parse_i32_def(p[1], -1))}' } else { '' }
+				out << '  RAT Mode  : ${decode_erat_name(m)} (${m})${pref}'
+				continue
+			}
+		} else if l.starts_with('+E5GOPT:') {
+			v := l.all_after('+E5GOPT:').trim_space()
+			lbl := match v {
+				'1' { 'NSA only' }
+				'3' { 'SA only' }
+				'5' { 'SA + NSA' }
+				'7' { 'Auto' }
+				else { 'Mode ${v}' }
+			}
+			out << '  5G Option : ${lbl} (${v})'
+			continue
+		} else if l.starts_with('+ELTEBWINFO:') {
+			p := l.all_after('+ELTEBWINFO:').replace(' ', '').split(',')
+			if p.len >= 1 && !p[0].starts_with('(') {
+				bw := parse_i32_def(p[0], -1)
+				out << '  LTE BW    : ${decode_lte_bw(bw)} (idx=${bw})'
+				continue
+			}
+		} else if l.starts_with('+ECAINFO:') {
+			p := l.all_after('+ECAINFO:').replace(' ', '').split(',')
+			if p.len >= 6 {
+				out << '  CA Info   : state=${p[0]} pcell_bw=${decode_lte_bw(parse_i32_def(p[1], -1))} scell=${p[2]} bw=${decode_lte_bw(parse_i32_def(p[3], -1))} f=${p[4]},${p[5]}'
+				continue
+			}
+		} else if l.starts_with('+ESCELLINFO:') {
+			p := l.all_after('+ESCELLINFO:').replace(' ', '').split(',')
+			if p.len >= 4 {
+				out << '  SCell     : arfcn=${p[0]} pci=${p[1]} band=${p[2]} bw=${decode_lte_bw(parse_i32_def(p[3], -1))}'
+				continue
+			}
+		} else if l.starts_with('+EREG:') || l.starts_with('+EGREG:') || l.starts_with('+ECEREG:') || l.starts_with('+ECGREG:') {
+			tag := l.all_before(':')
+			p := l.all_after(':').replace('"', '').replace(' ', '').split(',')
+			if p.len >= 2 && !p[0].starts_with('(') {
+				st := decode_reg_stat(parse_i32_def(p[1], -1))
+				lac := if p.len >= 3 { ' tac/lac=0x${p[2]}' } else { '' }
+				cid := if p.len >= 4 { ' cid=0x${p[3]}' } else { '' }
+				act := if p.len >= 5 { ' act=${decode_act_name(parse_i32_def(p[4], -1))}' } else { '' }
+				out << '  ${tag:<9} : ${st}${lac}${cid}${act}'
+				continue
+			}
+		} else if l.starts_with('+EMDVER:') {
+			p := l.all_after('+EMDVER:').trim_space().split(',')
+			if p.len >= 2 {
+				out << '  Baseband  : ${p[0]}'
+				out << '  Build     : ${p[1]}'
+				continue
+			}
+		} else if l.starts_with('+ECSQ:') {
+			p := l.all_after('+ECSQ:').replace(' ', '').split(',')
+			if p.len >= 7 && !p[0].starts_with('(') {
+				out << '  ECSQ      : act=${decode_act_name(parse_i32_def(p[0], -1))} rssi=${p[1]} rscp=${p[2]} ecn0=${p[3]} rsrq=${p[4]} rsrp=${p[5]}'
+				continue
+			}
+		} else if l.starts_with('+ECACOMB:') {
+			body := l.all_after('+ECACOMB:').replace('"', '').trim_space()
+			combos := body.split(';')
+			if combos.len > 1 {
+				for idx, cb in combos {
+					if cb.len > 0 {
+						out << '  CA#${idx + 1:<2}     : ${cb}'
+					}
+				}
+				continue
+			}
+		} else if l.starts_with('+EGMC:') {
+			body := l.all_after('+EGMC:').replace('"', '').trim_space()
+			p := body.split(',')
+			if p.len >= 5 && (p[0] == 'rx_path' || p[0] == 'nr_rx_path') {
+				out << '  ${p[0]:<10}: force=${p[1]} 2Rx=${p[3]} 4Rx=${p[4]}'
+				continue
+			} else if p.len >= 7 && p[0] == 'rx_mimo_set' {
+				out << '  rx_mimo   : en=${p[1]} 4x4=${p[2]} cca4x4=${p[3]} ras4x2=${p[4]} cca4x2=${p[5]} ras2x1=${p[6]}'
+				continue
+			} else if p.len >= 2 {
+				out << '  ${p[0]:<10}: ' + p[1..].join(', ')
+				continue
+			}
+		} else if l.starts_with('+EPDN:') || l.starts_with('+EIF:') {
+			tag := l.all_before(':')
+			p := l.all_after(':').replace('"', '').trim_space().split(',')
+			if p.len >= 2 {
+				out << '  ${tag:<6}    : ' + p.join(' | ')
+				continue
+			}
+		} else if l.starts_with('+EIMSINFO:') {
+			p := l.all_after('+EIMSINFO:').replace('"', '').split(',')
+			if p.len >= 4 {
+				out << '  IMS Info  : state=${p[0]} cid=${p[1]} rat=${p[2]} ip=${p[3]}'
+				continue
+			}
+		}
+		out << '  ${l}'
+	}
+	if out.len == 0 && cmd.len > 0 {
+		out << '  (no payload)'
+	}
+	return out
+}
+
+fn (mut a App) run_cmd_batch(cmds []string, timeout_ms int) ([]string, bool) {
+	mut out := []string{}
+	mut aborted := false
+	for c in cmds {
+		k := C.ms_stdin_read_key(1)
+		if k == key_esc || k == key_ctrl_c || k == `q` {
+			out << '! aborted by user'
+			aborted = true
+			break
+		}
+		r := a.modem.send(c, timeout_ms, false)
+		st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
+		out << '> ${c}  [${st} ${r.elapsed}ms]'
+		for fl in format_at_lines(c, r.lines) {
+			out << fl
+		}
+		if r.timed_out {
+			ping := a.modem.send('AT', 1000, false)
+			if ping.timed_out {
+				out << '! ATCI unresponsive after timeout; stopped batch to avoid modem hang'
+				aborted = true
+				break
+			}
+		}
+	}
+	return out, aborted
+}
+
+fn (mut a App) log_send(cmd string, timeout_ms int) {
+	r := a.modem.send(cmd, timeout_ms, false)
+	st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
+	a.log_lines << '> ${cmd} -> ${st} (${r.elapsed}ms)'
+	for fl in format_at_lines(cmd, r.lines) {
+		a.log_lines << fl
+	}
+	a.status_msg = '${cmd} -> ${st}'
 }
 
 fn (mut a App) update_size() {
@@ -440,8 +1113,21 @@ fn (mut a App) render_menu(mut sb strings.Builder) {
 	sb.write_string(' \x1b[2mat:${alive}  egmc:${egmc}  5g:${g5}  dev:${a.sup.real_path}\x1b[0m\r\n')
 	a.hr(mut sb)
 
+	vis := if a.rows > 7 { a.rows - 6 } else { 4 }
+	if a.menu_idx < a.menu_scroll {
+		a.menu_scroll = a.menu_idx
+	} else if a.menu_idx >= a.menu_scroll + vis {
+		a.menu_scroll = a.menu_idx - vis + 1
+	}
+	max_scr := if menu_items.len > vis { menu_items.len - vis } else { 0 }
+	if a.menu_scroll > max_scr {
+		a.menu_scroll = max_scr
+	}
+	end := if a.menu_scroll + vis < menu_items.len { a.menu_scroll + vis } else { menu_items.len }
+
 	inner_w := if a.cols > 4 { a.cols - 4 } else { a.cols }
-	for i, item in menu_items {
+	for i := a.menu_scroll; i < end; i++ {
+		item := menu_items[i]
 		label := '${i + 1:2}. ${item[0]}'
 		tag := '[${item[1]}]'
 		gap := inner_w - label.runes().len - tag.runes().len
@@ -456,6 +1142,9 @@ fn (mut a App) render_menu(mut sb strings.Builder) {
 			sb.write_string('   ${row_txt}\r\n')
 		}
 	}
+	if menu_items.len > vis {
+		a.line(mut sb, ' \x1b[2m... ${a.menu_idx + 1}/${menu_items.len}\x1b[0m')
+	}
 }
 
 fn (mut a App) render_rf_live(mut sb strings.Builder) {
@@ -469,6 +1158,9 @@ fn (mut a App) render_rf_live(mut sb strings.Builder) {
 	if a.rf_snap.has_rsrp {
 		b := meter_bar(a.rf_snap.rsrp_dbm, -130, -55, bar_w)
 		a.line(mut sb, ' RSRP  ${a.rf_snap.rsrp_dbm:4} dBm  ${b}')
+	} else if a.rf_snap.has_rscp {
+		b := meter_bar(a.rf_snap.rscp_dbm, -120, -45, bar_w)
+		a.line(mut sb, ' RSCP  ${a.rf_snap.rscp_dbm:4} dBm  ${b}')
 	} else {
 		a.line(mut sb, ' RSRP   n/a')
 	}
@@ -531,6 +1223,1183 @@ fn (mut a App) render_rf_live(mut sb strings.Builder) {
 	}
 }
 
+fn (mut a App) run_diag_tab(tab int, force bool) {
+	a.diag.tab = tab
+	a.diag.scroll = 0
+	a.view = .diag
+	if !force && a.diag.loaded[tab] {
+		a.diag.lines = a.diag.cache[tab].clone()
+		return
+	}
+	a.diag.lines = ['polling ${diag_tabs[tab]} (esc to abort)...']
+	a.render()
+
+	mut cmds := []string{}
+	match tab {
+		0 {
+			cmds = [
+				'AT+EMDVER?',
+				'AT+ERAT?',
+				'AT+EPSCONFIG?',
+				'AT+ECSQ',
+				'AT+ERXRSSI?',
+				'AT+ETXPWR?',
+				'AT+ETHERMAL?',
+				'AT+ECAINFO?',
+				'AT+ELTEBWINFO?',
+				'AT+ESCELLINFO?',
+				'AT+ECELLINFO?',
+				'AT+ECACOMB?',
+				'AT+ENRCABAND?',
+				'AT+EMAXPWR?',
+				'AT+EPHYCONFIG?',
+				'AT+ERXPATH?',
+				'AT+EREJINFO?',
+				'AT+ECCAUSE?',
+			]
+		}
+		1 {
+			// Safe read-only EGMC queries (avoids L4C/L1 deadlocks)
+			cmds = [
+				'AT+EGMC=0,"query_rf_cal_chksum"',
+				'AT+EGMC=0,"query_rf_cal_status"',
+				'AT+EGMC=0,"rx_path"',
+				'AT+EGMC=0,"nr_rx_path"',
+				'AT+EGMC=0,"rx_mimo_set"',
+				'AT+EGMC=0,"utas_query_ant_port"',
+				'AT+EGMC=0,"l_utas_query"',
+				'AT+EGMC=0,"n_utas_query"',
+				'AT+EGMC=0,"wcdma_utas"',
+				'AT+EGMC=0,"gsm_utas"',
+				'AT+EGMC=0,"errc_feature_get"',
+				'AT+EGMC=0,"nrrc_feature_get"',
+				'AT+EGMC=0,"NrRssi"',
+			]
+		}
+		2 {
+			cmds = [
+				'AT+EREG?',
+				'AT+EGREG?',
+				'AT+ECEREG?',
+				'AT+ECGREG?',
+				'AT+EOPS?',
+				'AT+ENW?',
+				'AT+ENWINFO?',
+				'AT+EEMODE?',
+				'AT+EGTYPE?',
+				'AT+EMCSS?',
+				'AT+EDMODE?',
+				'AT+ERCR?',
+				'AT+ESCG?',
+				'AT+ENBR?',
+				'AT+EEUTRACELLS?',
+			]
+		}
+		3 {
+			cmds = [
+				'AT+EIMSINFO?',
+				'AT+EIMSESS?',
+				'AT+EIMSVCAP?',
+				'AT+EIMSTCAP?',
+				'AT+EIMSVOLTE?',
+				'AT+EIMSPS?',
+				'AT+EIMSCONS?',
+				'AT+EIMSROAM?',
+				'AT+EHVOLTE?',
+				'AT+EWFC?',
+				'AT+EWFCRVOUT?',
+				'AT+EWIFIMAC?',
+				'AT+EPDN?',
+				'AT+EGDCONT?',
+				'AT+EIF?',
+			]
+		}
+		4 {
+			cmds = [
+				'AT+ESIMS?',
+				'AT+ESIMINFO?',
+				'AT+ESIMAPP?',
+				'AT+ESIMEXIST?',
+				'AT+EUSIM?',
+				'AT+EPIN?',
+				'AT+EPINC?',
+				'AT+ETESTSIM?',
+				'AT+EVSIM?',
+				'AT+ESMLCK?',
+				'AT+ECELCK?',
+				'AT+ESBP?',
+				'AT+EDSBP?',
+				'AT+ESBPID?',
+				'AT+EGMR=0,7',
+				'AT+ECFGGET="mtk_ct_volte_support"',
+				'AT+ECFGGET="sms_over_ip"',
+				'AT+ECFGGET="sms_over_sgs"',
+			]
+		}
+		5 {
+			cmds = [
+				'AT+ELCE?',
+				'AT+EXLCE?',
+				'AT+EUEDRX?',
+				'AT+EFD?',
+				'AT+EPWM?',
+				'AT+ELATENCY?',
+				'AT+EMOBD?',
+				'AT+EMODCFG?',
+				'AT+EDRBSTATE?',
+				'AT+EMSLU?',
+				'AT+EIND?',
+				'AT+EINFO?',
+				'AT+EMDTIMETICK?',
+			]
+		}
+		else {
+			cmds = [
+				'AT+ERAT=?',
+				'AT+ERFTX=?',
+				'AT+ERFSCAN=?',
+				'AT+EPHYCONFIG=?',
+				'AT+EDMFAPP=?',
+				'AT+EMAXPWR=?',
+				'AT+ENRCABAND=?',
+				'AT+ETESTSIM=?',
+				'AT+EDFT=?',
+				'AT+EPWM=?',
+				'AT+EMMCHLCK=?',
+				'AT+ESMLCK=?',
+				'AT+ECACOMB=?',
+				'AT+EGDCONT=?',
+				'AT+EUEDRX=?',
+				'AT+EFD=?',
+				'AT+EEMODE=?',
+				'AT+EGTYPE=?',
+			]
+		}
+	}
+
+	mut out := []string{}
+	mut aborted := false
+	for c in cmds {
+		k := C.ms_stdin_read_key(1)
+		if k == key_esc || k == key_ctrl_c || k == `q` {
+			out << '! aborted by user'
+			aborted = true
+			break
+		}
+		r := a.modem.send(c, 1500, false)
+		st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
+		out << '> ${c}  [${st} ${r.elapsed}ms]'
+		for fl in format_at_lines(c, r.lines) {
+			out << fl
+		}
+		a.diag.lines = out.clone()
+		a.render()
+		if r.timed_out {
+			ping := a.modem.send('AT', 1000, false)
+			if ping.timed_out {
+				out << '! ATCI unresponsive; stopped to protect modem'
+				a.diag.lines = out.clone()
+				aborted = true
+				break
+			}
+		}
+	}
+	a.diag.lines = out
+	if !aborted {
+		a.diag.cache[tab] = out.clone()
+		a.diag.loaded[tab] = true
+	}
+}
+
+fn (mut a App) render_diag(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'extended diag', 'tab/lr switch  up/down scroll  r refresh  w save  esc menu')
+	mut tab_line := ' '
+	for t, name in diag_tabs {
+		if t == a.diag.tab {
+			tab_line += '\x1b[7m${name}\x1b[0m '
+		} else {
+			tab_line += '${name} '
+		}
+	}
+	sb.write_string(clip(tab_line, a.cols) + '\r\n')
+	a.hr(mut sb)
+
+	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
+	max_scr := if a.diag.lines.len > vis { a.diag.lines.len - vis } else { 0 }
+	if a.diag.scroll > max_scr {
+		a.diag.scroll = max_scr
+	}
+	end := if a.diag.scroll + vis < a.diag.lines.len {
+		a.diag.scroll + vis
+	} else {
+		a.diag.lines.len
+	}
+	for i := a.diag.scroll; i < end; i++ {
+		a.line(mut sb, ' ${a.diag.lines[i]}')
+	}
+	if a.diag.lines.len > vis {
+		a.line(mut sb, ' \x1b[2m... lines ${a.diag.scroll + 1}-${end}/${a.diag.lines.len}\x1b[0m')
+	}
+}
+
+fn (mut a App) handle_diag_key(k int) {
+	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
+	max_scr := if a.diag.lines.len > vis { a.diag.lines.len - vis } else { 0 }
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_tab, key_right, `l` {
+			next := (a.diag.tab + 1) % diag_tabs.len
+			a.run_diag_tab(next, false)
+		}
+		key_left, `h` {
+			prev := if a.diag.tab > 0 { a.diag.tab - 1 } else { diag_tabs.len - 1 }
+			a.run_diag_tab(prev, false)
+		}
+		key_up, `k` {
+			if a.diag.scroll > 0 {
+				a.diag.scroll--
+			}
+		}
+		key_down, `j` {
+			if a.diag.scroll < max_scr {
+				a.diag.scroll++
+			}
+		}
+		`r` {
+			a.run_diag_tab(a.diag.tab, true)
+		}
+		`w`, `W` {
+			a.export_lines('diag_t${a.diag.tab}', a.diag.lines)
+		}
+		else {}
+	}
+}
+
+// md1rom & dbg_symbols: +ERFSCAN, +ECELL, +ENBR, +ECAINFO, +ELTEBWINFO, +EEUTRACELLS
+fn (mut a App) run_rf_scan(mode int) {
+	a.rfs.mode_i = mode
+	a.rfs.scroll = 0
+	a.rfs.lines = ['running ${rf_scan_modes[mode]}...']
+	a.render()
+
+	mut cmds := []string{}
+	match mode {
+		0 {
+			cmds = ['AT+ECELL', 'AT+ENBR?', 'AT+ECELLINFO?', 'AT+EEUTRACELLS?', 'AT+EBCELL?']
+		}
+		1 {
+			cmds = ['AT+ECAINFO?', 'AT+ELTEBWINFO?', 'AT+ESCELLINFO?', 'AT+ECACOMB?', 'AT+ENRCABAND?']
+		}
+		2 {
+			rat_code := chlock_rats[a.rfs.rat_i][1]
+			b := if a.rfs.band.len > 0 { a.rfs.band } else { '3' }
+			cmds = ['AT+ERFSCAN=?', 'AT+ERFSCAN=${rat_code},${b}', 'AT+ERFPD?']
+		}
+		else {
+			cmds = ['AT+ERXRSSI?', 'AT+ETXPWR?', 'AT+ECSQ', 'AT+EGMC=0,"NrRssi"']
+		}
+	}
+	out, _ := a.run_cmd_batch(cmds, 2000)
+	a.rfs.lines = out
+}
+
+fn (mut a App) render_rf_scan(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'rf scan & cells', 'lr mode  1-4 jump  r run  w save  esc menu')
+	a.line(mut sb, ' mode : < ${rf_scan_modes[a.rfs.mode_i]} >')
+	if a.rfs.mode_i == 2 {
+		a.line(mut sb, ' scan : rat=${chlock_rats[a.rfs.rat_i][0]}  band=${a.rfs.band}_  (space rat, 0-9 band)')
+	}
+	a.hr(mut sb)
+	top_used := if a.rfs.mode_i == 2 { 9 } else { 8 }
+	vis := if a.rows > top_used { a.rows - top_used } else { 4 }
+	max_scr := if a.rfs.lines.len > vis { a.rfs.lines.len - vis } else { 0 }
+	if a.rfs.scroll > max_scr {
+		a.rfs.scroll = max_scr
+	}
+	end := if a.rfs.scroll + vis < a.rfs.lines.len { a.rfs.scroll + vis } else { a.rfs.lines.len }
+	for i := a.rfs.scroll; i < end; i++ {
+		a.line(mut sb, ' ${a.rfs.lines[i]}')
+	}
+}
+
+fn (mut a App) handle_rf_scan_key(k int) {
+	top_used := if a.rfs.mode_i == 2 { 9 } else { 8 }
+	vis := if a.rows > top_used { a.rows - top_used } else { 4 }
+	max_scr := if a.rfs.lines.len > vis { a.rfs.lines.len - vis } else { 0 }
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_left, `h` {
+			next := if a.rfs.mode_i > 0 { a.rfs.mode_i - 1 } else { rf_scan_modes.len - 1 }
+			a.run_rf_scan(next)
+		}
+		key_right, `l`, key_tab {
+			next := (a.rfs.mode_i + 1) % rf_scan_modes.len
+			a.run_rf_scan(next)
+		}
+		key_up, `k` {
+			if a.rfs.scroll > 0 {
+				a.rfs.scroll--
+			}
+		}
+		key_down, `j` {
+			if a.rfs.scroll < max_scr {
+				a.rfs.scroll++
+			}
+		}
+		` ` {
+			if a.rfs.mode_i == 2 {
+				a.rfs.rat_i = (a.rfs.rat_i + 1) % chlock_rats.len
+			}
+		}
+		key_backspace {
+			if a.rfs.mode_i == 2 && a.rfs.band.len > 0 {
+				a.rfs.band = a.rfs.band[..a.rfs.band.len - 1]
+			}
+		}
+		`r`, key_enter {
+			a.run_rf_scan(a.rfs.mode_i)
+		}
+		`w`, `W` {
+			a.export_lines('rf_scan', a.rfs.lines)
+		}
+		else {
+			if a.rfs.mode_i == 2 && k >= `0` && k <= `9` && a.rfs.band.len < 4 {
+				a.rfs.band += u8(k).ascii_str()
+			} else if k >= `1` && k <= `4` {
+				a.run_rf_scan(k - int(`1`))
+			}
+		}
+	}
+}
+
+// md1rom: +ERAT, +EEMODE, +EGTYPE, +EFD, +ECAMP, +EDRAT
+fn (mut a App) refresh_net_ctrl() {
+	a.net.info = []string{}
+	cmds := ['AT+ERAT?', 'AT+EEMODE?', 'AT+EGTYPE?', 'AT+EFD?', 'AT+ECAMP?', 'AT+EDRAT?']
+	for c in cmds {
+		r := a.modem.send(c, 1000, false)
+		for l in r.lines {
+			a.net.info << l
+		}
+	}
+}
+
+fn (a App) net_ctrl_cmd() string {
+	return match a.net.field {
+		0 { 'AT+ERAT=${erat_modes[a.net.rat_i][0]}' }
+		1 { 'AT+EEMODE=${a.net.eemode}' }
+		2 { 'AT+EGTYPE=${a.net.egtype}' }
+		3 { 'AT+EFD=${a.net.efd}' }
+		4 { 'AT+ECAMP=${a.net.ecamp}' }
+		else { 'AT+EDRAT=${a.net.edrat}' }
+	}
+}
+
+fn (mut a App) render_net_ctrl(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'rat & mode ctrl', 'up/down field  lr value  y/enter apply  r refresh  esc menu')
+	rows_txt := [
+		' RAT mode (ERAT)     : < ${erat_modes[a.net.rat_i][0]} (${erat_modes[a.net.rat_i][1]}) >',
+		' UE op mode (EEMODE) : < ${a.net.eemode} >  (0..4)',
+		' GPRS attach(EGTYPE) : < ${a.net.egtype} >  (0..4)',
+		' Fast Dormancy (EFD) : < ${a.net.efd} >  (0..3)',
+		' Camp control(ECAMP) : < ${a.net.ecamp} >  (0/1)',
+		' Dual RAT (EDRAT)    : < ${a.net.edrat} >  (0/1)',
+	]
+	for i, txt in rows_txt {
+		if i == a.net.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	a.hr(mut sb)
+	a.line(mut sb, ' \x1b[2mcmd: ${a.net_ctrl_cmd()}\x1b[0m')
+	a.hr(mut sb)
+	max_l := a.rows - 14
+	limit := if max_l > 0 { max_l } else { 3 }
+	for i, l in a.net.info {
+		if i >= limit {
+			break
+		}
+		a.line(mut sb, ' ${l}')
+	}
+}
+
+fn (mut a App) handle_net_ctrl_key(k int) {
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_up, `k` {
+			a.net.field = if a.net.field > 0 { a.net.field - 1 } else { 5 }
+		}
+		key_down, `j` {
+			a.net.field = (a.net.field + 1) % 6
+		}
+		key_left, `h` {
+			match a.net.field {
+				0 { a.net.rat_i = if a.net.rat_i > 0 { a.net.rat_i - 1 } else { erat_modes.len - 1 } }
+				1 { a.net.eemode = if a.net.eemode > 0 { a.net.eemode - 1 } else { 4 } }
+				2 { a.net.egtype = if a.net.egtype > 0 { a.net.egtype - 1 } else { 4 } }
+				3 { a.net.efd = if a.net.efd > 0 { a.net.efd - 1 } else { 3 } }
+				4 { a.net.ecamp = 1 - a.net.ecamp }
+				else { a.net.edrat = 1 - a.net.edrat }
+			}
+		}
+		key_right, `l` {
+			match a.net.field {
+				0 { a.net.rat_i = (a.net.rat_i + 1) % erat_modes.len }
+				1 { a.net.eemode = (a.net.eemode + 1) % 5 }
+				2 { a.net.egtype = (a.net.egtype + 1) % 5 }
+				3 { a.net.efd = (a.net.efd + 1) % 4 }
+				4 { a.net.ecamp = 1 - a.net.ecamp }
+				else { a.net.edrat = 1 - a.net.edrat }
+			}
+		}
+		`y`, `Y`, key_enter {
+			cmd := a.net_ctrl_cmd()
+			r := a.modem.send(cmd, 2000, false)
+			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+			a.refresh_net_ctrl()
+		}
+		`r` {
+			a.refresh_net_ctrl()
+		}
+		else {}
+	}
+}
+
+fn (a App) egmc_active_key() string {
+	return if a.egmc.custom.len > 0 { a.egmc.custom } else { egmc_keys[a.egmc.key_i] }
+}
+
+fn (mut a App) render_egmc_ctrl(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'egmc explorer', 'up/down field  lr key  enter query  F-set: ]  w save  esc menu')
+	a.line(mut sb, ' \x1b[1mAT+EGMC Feature Explorer\x1b[0m (${a.egmc.key_i + 1}/${egmc_keys.len})')
+	a.hr(mut sb)
+	rows_txt := [
+		' key preset : < ${egmc_keys[a.egmc.key_i]} >',
+		' custom key : ${a.egmc.custom}_  (blank=preset)',
+		' set args   : ${a.egmc.args}_',
+	]
+	for i, txt in rows_txt {
+		if i == a.egmc.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	kname := a.egmc_active_key()
+	a.hr(mut sb)
+	a.line(mut sb, ' \x1b[2m[enter] AT+EGMC=0,"${kname}"   []] AT+EGMC=1,"${kname}",${a.egmc.args}\x1b[0m')
+	if a.log_lines.len > 0 {
+		a.hr(mut sb)
+		max_l := a.rows - 13
+		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
+		for i := start; i < a.log_lines.len; i++ {
+			a.line(mut sb, ' ${a.log_lines[i]}')
+		}
+	}
+}
+
+fn (mut a App) handle_egmc_ctrl_key(k int) {
+	match k {
+		key_esc {
+			a.view = .menu
+		}
+		key_up {
+			a.egmc.field = if a.egmc.field > 0 { a.egmc.field - 1 } else { 2 }
+		}
+		key_down {
+			a.egmc.field = (a.egmc.field + 1) % 3
+		}
+		key_left {
+			if a.egmc.field == 0 {
+				a.egmc.key_i = if a.egmc.key_i > 0 { a.egmc.key_i - 1 } else { egmc_keys.len - 1 }
+			}
+		}
+		key_right {
+			if a.egmc.field == 0 {
+				a.egmc.key_i = (a.egmc.key_i + 1) % egmc_keys.len
+			}
+		}
+		key_backspace {
+			if a.egmc.field == 1 && a.egmc.custom.len > 0 {
+				a.egmc.custom = a.egmc.custom[..a.egmc.custom.len - 1]
+			} else if a.egmc.field == 2 && a.egmc.args.len > 0 {
+				a.egmc.args = a.egmc.args[..a.egmc.args.len - 1]
+			}
+		}
+		key_enter {
+			a.log_send('AT+EGMC=0,"${a.egmc_active_key()}"', 1500)
+		}
+		`]` {
+			kname := a.egmc_active_key()
+			cmd := if a.egmc.args.len > 0 {
+				'AT+EGMC=1,"${kname}",${a.egmc.args}'
+			} else {
+				'AT+EGMC=1,"${kname}"'
+			}
+			a.log_send(cmd, 2000)
+		}
+		`w`, `W` {
+			if a.egmc.field == 0 {
+				a.export_lines('egmc', a.log_lines)
+			} else if a.egmc.field == 1 && a.egmc.custom.len < 48 {
+				a.egmc.custom += u8(k).ascii_str()
+			}
+		}
+		`q` {
+			if a.egmc.field == 0 {
+				a.view = .menu
+			} else if a.egmc.field == 1 && a.egmc.custom.len < 48 {
+				a.egmc.custom += 'q'
+			}
+		}
+		else {
+			if a.egmc.field == 1 && k >= 32 && k <= 126 && a.egmc.custom.len < 48 {
+				a.egmc.custom += u8(k).ascii_str()
+			} else if a.egmc.field == 2 && k >= 32 && k <= 126 && a.egmc.args.len < 36 {
+				a.egmc.args += u8(k).ascii_str()
+			}
+		}
+	}
+}
+
+// md1rom: +EIMS*, +EHVOLTE, +EWFC, +EPDN, +EAPNINFO, +EGDCONT, +EIF
+fn (mut a App) load_ims_pdn(tab int) {
+	a.ims.tab = tab
+	a.ims.scroll = 0
+	a.ims.lines = ['loading...']
+	a.render()
+	mut cmds := []string{}
+	match tab {
+		0 {
+			cmds = [
+				'AT+EIMSINFO?',
+				'AT+EIMSESS?',
+				'AT+EIMSVCAP?',
+				'AT+EIMSTCAP?',
+				'AT+EIMSVOLTE?',
+				'AT+EIMSPS?',
+				'AT+EHVOLTE?',
+				'AT+EIMSROAM?',
+				'AT+EWFC?',
+				'AT+EWIFIMAC?',
+			]
+		}
+		1 {
+			cmds = [
+				'AT+EPDN?',
+				'AT+EGDCONT?',
+				'AT+EIF?',
+			]
+		}
+		else {
+			cmds = ['AT+EIMSVOLTE?', 'AT+EIMSPS?', 'AT+EHVOLTE?', 'AT+EIMSROAM?']
+		}
+	}
+	out, _ := a.run_cmd_batch(cmds, 1500)
+	a.ims.lines = out
+}
+
+fn (a App) ims_toggle_cmd() string {
+	return match a.ims.field {
+		0 { 'AT+EIMSVOLTE=${a.ims.volte}' }
+		1 { 'AT+EIMSPS=${a.ims.ims_ps}' }
+		2 { 'AT+EHVOLTE=${a.ims.hvolte}' }
+		else { 'AT+EIMSROAM=${a.ims.roam}' }
+	}
+}
+
+fn (mut a App) render_ims_pdn(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'ims / pdn', 'tab/lr switch  up/down scroll/field  r refresh  w save  esc menu')
+	tabs := ['IMS/VoLTE', 'PDN/APN/URSP', 'IMS Toggles']
+	mut tl := ' '
+	for i, t in tabs {
+		tl += if i == a.ims.tab { '\x1b[7m ${t} \x1b[0m ' } else { ' ${t}  ' }
+	}
+	sb.write_string(tl + '\r\n')
+	a.hr(mut sb)
+
+	if a.ims.tab == 2 {
+		rows_txt := [
+			' VoLTE (EIMSVOLTE) : < ${a.ims.volte} >',
+			' IMS PS (EIMSPS)   : < ${a.ims.ims_ps} >',
+			' hVoLTE (EHVOLTE)  : < ${a.ims.hvolte} >  (0..4)',
+			' IMS Roam          : < ${a.ims.roam} >',
+		]
+		for i, txt in rows_txt {
+			if i == a.ims.field {
+				sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+			} else {
+				a.line(mut sb, txt)
+			}
+		}
+		a.hr(mut sb)
+		a.line(mut sb, ' \x1b[2m[enter] ${a.ims_toggle_cmd()}   (space toggles value)\x1b[0m')
+		return
+	}
+
+	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
+	max_scr := if a.ims.lines.len > vis { a.ims.lines.len - vis } else { 0 }
+	if a.ims.scroll > max_scr {
+		a.ims.scroll = max_scr
+	}
+	end := if a.ims.scroll + vis < a.ims.lines.len { a.ims.scroll + vis } else { a.ims.lines.len }
+	for i := a.ims.scroll; i < end; i++ {
+		a.line(mut sb, ' ${a.ims.lines[i]}')
+	}
+}
+
+fn (mut a App) handle_ims_pdn_key(k int) {
+	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
+	max_scr := if a.ims.lines.len > vis { a.ims.lines.len - vis } else { 0 }
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_tab {
+			a.load_ims_pdn((a.ims.tab + 1) % 3)
+		}
+		key_left, `h` {
+			if a.ims.tab == 2 {
+				match a.ims.field {
+					0 { a.ims.volte = 1 - a.ims.volte }
+					1 { a.ims.ims_ps = 1 - a.ims.ims_ps }
+					2 { a.ims.hvolte = if a.ims.hvolte > 0 { a.ims.hvolte - 1 } else { 4 } }
+					else { a.ims.roam = 1 - a.ims.roam }
+				}
+			} else {
+				a.load_ims_pdn(if a.ims.tab > 0 { a.ims.tab - 1 } else { 2 })
+			}
+		}
+		key_right, `l`, ` ` {
+			if a.ims.tab == 2 {
+				match a.ims.field {
+					0 { a.ims.volte = 1 - a.ims.volte }
+					1 { a.ims.ims_ps = 1 - a.ims.ims_ps }
+					2 { a.ims.hvolte = (a.ims.hvolte + 1) % 5 }
+					else { a.ims.roam = 1 - a.ims.roam }
+				}
+			} else if k == key_right || k == `l` {
+				a.load_ims_pdn((a.ims.tab + 1) % 3)
+			}
+		}
+		key_up, `k` {
+			if a.ims.tab == 2 {
+				a.ims.field = if a.ims.field > 0 { a.ims.field - 1 } else { 3 }
+			} else if a.ims.scroll > 0 {
+				a.ims.scroll--
+			}
+		}
+		key_down, `j` {
+			if a.ims.tab == 2 {
+				a.ims.field = (a.ims.field + 1) % 4
+			} else if a.ims.scroll < max_scr {
+				a.ims.scroll++
+			}
+		}
+		key_enter, `y` {
+			if a.ims.tab == 2 {
+				cmd := a.ims_toggle_cmd()
+				r := a.modem.send(cmd, 1500, false)
+				a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+			}
+		}
+		`r` {
+			a.load_ims_pdn(a.ims.tab)
+		}
+		`w`, `W` {
+			a.export_lines('ims_pdn', a.ims.lines)
+		}
+		else {}
+	}
+}
+
+// md1rom: +ESBP, +ECFGGET, +EPVSGET, +ESIM*, +ESMLCK, +ECELCK
+fn (mut a App) load_sbp_sim(tab int) {
+	a.sbp.tab = tab
+	a.sbp.scroll = 0
+	if tab == 0 {
+		a.sbp.lines = []string{}
+		return
+	}
+	a.sbp.lines = ['loading...']
+	a.render()
+	cmds := if tab == 1 {
+		['AT+ESIMS?', 'AT+ESIMINFO?', 'AT+ESIMAPP?', 'AT+ESIMEXIST?', 'AT+EUSIM?', 'AT+EPINC?', 'AT+ETESTSIM?', 'AT+EVSIM?']
+	} else {
+		['AT+ESMLCK?', 'AT+ECELCK?', 'AT+EDSBP?', 'AT+ESBPID?']
+	}
+	out, _ := a.run_cmd_batch(cmds, 1500)
+	a.sbp.lines = out
+}
+
+fn (a App) sbp_active_key() string {
+	return if a.sbp.custom.len > 0 { a.sbp.custom } else { sbp_cfg_keys[a.sbp.key_i] }
+}
+
+fn (mut a App) render_sbp_sim(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'sbp & sim lock', 'tab switch  up/down move  enter query  ] set SBP  w save  esc menu')
+	tabs := ['SBP/Cfg', 'SIM/App', 'SIM-Lock']
+	mut tl := ' '
+	for i, t in tabs {
+		tl += if i == a.sbp.tab { '\x1b[7m ${t} \x1b[0m ' } else { ' ${t}  ' }
+	}
+	sb.write_string(tl + '\r\n')
+	a.hr(mut sb)
+
+	if a.sbp.tab == 0 {
+		rows_txt := [
+			' key preset : < ${sbp_cfg_keys[a.sbp.key_i]} >',
+			' custom key : ${a.sbp.custom}_',
+			' set value  : ${a.sbp.val_str}_',
+		]
+		for i, txt in rows_txt {
+			if i == a.sbp.field {
+				sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+			} else {
+				a.line(mut sb, txt)
+			}
+		}
+		kname := a.sbp_active_key()
+		a.hr(mut sb)
+		a.line(mut sb, ' \x1b[2m[enter] query ESBP/ECFGGET/EPVSGET   []] AT+ESBP=5,"${kname}",${a.sbp.val_str}\x1b[0m')
+		a.hr(mut sb)
+		max_l := a.rows - 13
+		start := if max_l > 0 && a.sbp.lines.len > max_l { a.sbp.lines.len - max_l } else { 0 }
+		for i := start; i < a.sbp.lines.len; i++ {
+			a.line(mut sb, ' ${a.sbp.lines[i]}')
+		}
+		return
+	}
+
+	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
+	max_scr := if a.sbp.lines.len > vis { a.sbp.lines.len - vis } else { 0 }
+	if a.sbp.scroll > max_scr {
+		a.sbp.scroll = max_scr
+	}
+	end := if a.sbp.scroll + vis < a.sbp.lines.len { a.sbp.scroll + vis } else { a.sbp.lines.len }
+	for i := a.sbp.scroll; i < end; i++ {
+		a.line(mut sb, ' ${a.sbp.lines[i]}')
+	}
+}
+
+fn (mut a App) handle_sbp_sim_key(k int) {
+	if a.sbp.tab == 0 {
+		match k {
+			key_esc {
+				a.view = .menu
+			}
+			key_tab {
+				a.load_sbp_sim(1)
+			}
+			key_up {
+				a.sbp.field = if a.sbp.field > 0 { a.sbp.field - 1 } else { 2 }
+			}
+			key_down {
+				a.sbp.field = (a.sbp.field + 1) % 3
+			}
+			key_left {
+				if a.sbp.field == 0 {
+					a.sbp.key_i = if a.sbp.key_i > 0 { a.sbp.key_i - 1 } else { sbp_cfg_keys.len - 1 }
+				}
+			}
+			key_right {
+				if a.sbp.field == 0 {
+					a.sbp.key_i = (a.sbp.key_i + 1) % sbp_cfg_keys.len
+				}
+			}
+			key_backspace {
+				if a.sbp.field == 1 && a.sbp.custom.len > 0 {
+					a.sbp.custom = a.sbp.custom[..a.sbp.custom.len - 1]
+				} else if a.sbp.field == 2 && a.sbp.val_str.len > 0 {
+					a.sbp.val_str = a.sbp.val_str[..a.sbp.val_str.len - 1]
+				}
+			}
+			key_enter {
+				kname := a.sbp_active_key()
+				out, _ := a.run_cmd_batch([
+					'AT+ESBP=7,"${kname}"',
+					'AT+ECFGGET="${kname}"',
+					'AT+EPVSGET="${kname}"',
+				], 1200)
+				for l in out {
+					a.sbp.lines << l
+				}
+			}
+			`]` {
+				kname := a.sbp_active_key()
+				cmd := 'AT+ESBP=5,"${kname}",${a.sbp.val_str}'
+				r := a.modem.send(cmd, 1500, false)
+				a.sbp.lines << '> ${cmd} -> ${ok_err(r.ok)}'
+				for l in r.lines {
+					a.sbp.lines << '  ${l}'
+				}
+			}
+			`w`, `W` {
+				if a.sbp.field == 0 {
+					a.export_lines('sbp_cfg', a.sbp.lines)
+				} else if a.sbp.field == 1 && a.sbp.custom.len < 48 {
+					a.sbp.custom += u8(k).ascii_str()
+				}
+			}
+			`q` {
+				if a.sbp.field == 0 {
+					a.view = .menu
+				} else if a.sbp.field == 1 && a.sbp.custom.len < 48 {
+					a.sbp.custom += 'q'
+				}
+			}
+			else {
+				if a.sbp.field == 1 && k >= 32 && k <= 126 && a.sbp.custom.len < 48 {
+					a.sbp.custom += u8(k).ascii_str()
+				} else if a.sbp.field == 2 && k >= 32 && k <= 126 && a.sbp.val_str.len < 24 {
+					a.sbp.val_str += u8(k).ascii_str()
+				}
+			}
+		}
+		return
+	}
+
+	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
+	max_scr := if a.sbp.lines.len > vis { a.sbp.lines.len - vis } else { 0 }
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_tab, key_right, `l` {
+			a.load_sbp_sim((a.sbp.tab + 1) % 3)
+		}
+		key_left, `h` {
+			a.load_sbp_sim(if a.sbp.tab > 0 { a.sbp.tab - 1 } else { 2 })
+		}
+		key_up, `k` {
+			if a.sbp.scroll > 0 {
+				a.sbp.scroll--
+			}
+		}
+		key_down, `j` {
+			if a.sbp.scroll < max_scr {
+				a.sbp.scroll++
+			}
+		}
+		`r` {
+			a.load_sbp_sim(a.sbp.tab)
+		}
+		`w`, `W` {
+			a.export_lines('sim_lock', a.sbp.lines)
+		}
+		else {}
+	}
+}
+
+// md1rom: +ETHERMAL, +ELCE, +EXLCE, +EUEDRX, +EFD, +ESLP, +EPHYCONFIG
+fn (mut a App) refresh_pwr_misc() {
+	out, _ := a.run_cmd_batch([
+		'AT+ETHERMAL?',
+		'AT+ELCE?',
+		'AT+EXLCE?',
+		'AT+EUEDRX?',
+		'AT+EFD?',
+		'AT+EPWM?',
+		'AT+ELATENCY?',
+		'AT+EPHYCONFIG?',
+		'AT+EDRBSTATE?',
+	], 1500)
+	a.pwr.lines = out
+}
+
+fn (mut a App) render_pwr_misc(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'power & l1 misc', 'up/down field  lr val  y apply  r refresh  w save  esc menu')
+	rows_txt := [
+		' Fast Dormancy (EFD) : < ${a.pwr.fd_mode} >  (0..3)',
+		' eDRX NR (EUEDRX=7)  : ${a.pwr.edrx}_  (0..65535)',
+		' Modem Sleep (ESLP)  : < ${a.pwr.slp} >  (0/1)',
+	]
+	for i, txt in rows_txt {
+		if i == a.pwr.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	a.hr(mut sb)
+	vis := if a.rows > 10 { a.rows - 9 } else { 4 }
+	max_scr := if a.pwr.lines.len > vis { a.pwr.lines.len - vis } else { 0 }
+	if a.pwr.scroll > max_scr {
+		a.pwr.scroll = max_scr
+	}
+	end := if a.pwr.scroll + vis < a.pwr.lines.len { a.pwr.scroll + vis } else { a.pwr.lines.len }
+	for i := a.pwr.scroll; i < end; i++ {
+		a.line(mut sb, ' ${a.pwr.lines[i]}')
+	}
+}
+
+fn (mut a App) handle_pwr_misc_key(k int) {
+	vis := if a.rows > 10 { a.rows - 9 } else { 4 }
+	max_scr := if a.pwr.lines.len > vis { a.pwr.lines.len - vis } else { 0 }
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_up {
+			a.pwr.field = if a.pwr.field > 0 { a.pwr.field - 1 } else { 2 }
+		}
+		key_down {
+			a.pwr.field = (a.pwr.field + 1) % 3
+		}
+		`k` {
+			if a.pwr.scroll > 0 {
+				a.pwr.scroll--
+			}
+		}
+		`j` {
+			if a.pwr.scroll < max_scr {
+				a.pwr.scroll++
+			}
+		}
+		key_left, `h` {
+			if a.pwr.field == 0 {
+				a.pwr.fd_mode = if a.pwr.fd_mode > 0 { a.pwr.fd_mode - 1 } else { 3 }
+			} else if a.pwr.field == 2 {
+				a.pwr.slp = 1 - a.pwr.slp
+			}
+		}
+		key_right, `l` {
+			if a.pwr.field == 0 {
+				a.pwr.fd_mode = (a.pwr.fd_mode + 1) % 4
+			} else if a.pwr.field == 2 {
+				a.pwr.slp = 1 - a.pwr.slp
+			}
+		}
+		key_backspace {
+			if a.pwr.field == 1 && a.pwr.edrx.len > 0 {
+				a.pwr.edrx = a.pwr.edrx[..a.pwr.edrx.len - 1]
+			}
+		}
+		`y`, `Y`, key_enter {
+			cmd := match a.pwr.field {
+				0 { 'AT+EFD=${a.pwr.fd_mode}' }
+				1 { 'AT+EUEDRX=7,${a.pwr.edrx}' }
+				else { 'AT+ESLP=${a.pwr.slp}' }
+			}
+			r := a.modem.send(cmd, 1500, false)
+			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+			a.refresh_pwr_misc()
+		}
+		`r` {
+			a.refresh_pwr_misc()
+		}
+		`w`, `W` {
+			a.export_lines('pwr_misc', a.pwr.lines)
+		}
+		else {
+			if a.pwr.field == 1 && k >= `0` && k <= `9` && a.pwr.edrx.len < 6 {
+				a.pwr.edrx += u8(k).ascii_str()
+			}
+		}
+	}
+}
+
+// md1rom: NL1_TPC_* / NL1_TXPWR_* & +EMAXPWR
+fn (mut a App) render_tpc_ctrl(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'tpc & power ctrl', 'up/down field  lr val  enter send  q/esc menu')
+	a.line(mut sb, ' \x1b[1mNR TPC / TX Power Control (dhl_inject & EMAXPWR)\x1b[0m')
+	a.hr(mut sb)
+	rows_txt := [
+		' path index        : < ${a.tpc.path} >  (0..2)',
+		' PA gain idx       : < ${a.tpc.pa_idx} >  [enter -> NL1_TPC_FIXGAIN_PA_IDX_PATH_${a.tpc.path}]',
+		' RF gain idx       : < ${a.tpc.rf_idx} >  [enter -> NL1_TPC_FIXGAIN_RF_IDX_PATH_${a.tpc.path}]',
+		' GBB2 gain         : < ${a.tpc.gbb2} >  [enter -> NL1_TPC_FIXGAIN_GBB2_PATH_${a.tpc.path}]',
+		' Force Fixgain     : [enter -> NL1_TPC_FORCE_FIXGAIN_MODE]',
+		' Force Normal      : [enter -> NL1_TPC_FORCE_NORMAL_MODE]',
+		' Bypass AMPR       : [enter -> NL1_TXPWR_BYPASS_AMPR]',
+		' Enable AMPR       : [enter -> NL1_TXPWR_ENABLE_AMPR]',
+		' Query Power/Max   : [enter -> ETXPWR / EMAXPWR / EPWM]',
+	]
+	for i, txt in rows_txt {
+		if i == a.tpc.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	if a.log_lines.len > 0 {
+		a.hr(mut sb)
+		max_l := a.rows - 15
+		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
+		for i := start; i < a.log_lines.len; i++ {
+			a.line(mut sb, ' ${a.log_lines[i]}')
+		}
+	}
+}
+
+fn (mut a App) handle_tpc_ctrl_key(k int) {
+	match k {
+		key_esc, `q` {
+			a.view = .menu
+		}
+		key_up, `k` {
+			a.tpc.field = if a.tpc.field > 0 { a.tpc.field - 1 } else { 8 }
+		}
+		key_down, `j` {
+			a.tpc.field = (a.tpc.field + 1) % 9
+		}
+		key_left, `h` {
+			match a.tpc.field {
+				0 { a.tpc.path = if a.tpc.path > 0 { a.tpc.path - 1 } else { 2 } }
+				1 { if a.tpc.pa_idx > 0 { a.tpc.pa_idx-- } }
+				2 { if a.tpc.rf_idx > 0 { a.tpc.rf_idx-- } }
+				3 { if a.tpc.gbb2 > 0 { a.tpc.gbb2-- } }
+				else {}
+			}
+		}
+		key_right, `l` {
+			match a.tpc.field {
+				0 { a.tpc.path = (a.tpc.path + 1) % 3 }
+				1 { if a.tpc.pa_idx < 255 { a.tpc.pa_idx++ } }
+				2 { if a.tpc.rf_idx < 255 { a.tpc.rf_idx++ } }
+				3 { if a.tpc.gbb2 < 255 { a.tpc.gbb2++ } }
+				else {}
+			}
+		}
+		key_enter, `y`, `Y` {
+			match a.tpc.field {
+				1 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TPC_FIXGAIN_PA_IDX_PATH_${a.tpc.path}",${a.tpc.pa_idx}', 1500) }
+				2 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TPC_FIXGAIN_RF_IDX_PATH_${a.tpc.path}",${a.tpc.rf_idx}', 1500) }
+				3 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TPC_FIXGAIN_GBB2_PATH_${a.tpc.path}",${a.tpc.gbb2}', 1500) }
+				4 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TPC_FORCE_FIXGAIN_MODE",1', 1500) }
+				5 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TPC_FORCE_NORMAL_MODE",1', 1500) }
+				6 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TXPWR_BYPASS_AMPR",1', 1500) }
+				7 { a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_TXPWR_ENABLE_AMPR",1', 1500) }
+				8 {
+					a.log_send('AT+ETXPWR?', 1000)
+					a.log_send('AT+EMAXPWR?', 1000)
+					a.log_send('AT+EPWM?', 1000)
+				}
+				else {}
+			}
+		}
+		else {}
+	}
+}
+
+// md1rom & dbg_symbols: NL1_RXDFE_* / NL1_RX_IQ_CAPTURE_* / NL1_RX_SNIFFER_* / NL1_TXDFE_DUMP_*
+fn (mut a App) render_iq_sniffer(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'iq & sniffer', 'up/down item  lr/type edit  enter run  w save  esc menu')
+	rows_txt := [
+		' RXDFE ant_path : < ${a.iqs.ant_path} >  (0..3)',
+		' RXDFE node     : < ${a.iqs.node} >  (0..15)',
+		' Target PCI     : ${a.iqs.pci}_',
+		' Sniffer C-RNTI : ${a.iqs.crnti}_',
+		' TXDFE node     : < ${tx_dump_nodes[a.iqs.tx_dump]} >',
+		' [RUN] RXDFE IQ Dump (set path/node + trigger)',
+		' [RUN] Arm Conditional IQ Capture (reset + PCI + trig)',
+		' [RUN] Arm PDCCH Sniffer (CRNTI lower/upper)',
+		' [RUN] Trigger TXDFE Dump + dhl_ondemand_dump',
+	]
+	for i, txt in rows_txt {
+		if i == a.iqs.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+	if a.log_lines.len > 0 {
+		a.hr(mut sb)
+		max_l := a.rows - 15
+		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
+		for i := start; i < a.log_lines.len; i++ {
+			a.line(mut sb, ' ${a.log_lines[i]}')
+		}
+	}
+}
+
+fn (mut a App) handle_iq_sniffer_key(k int) {
+	match k {
+		key_esc {
+			a.view = .menu
+		}
+		key_up {
+			a.iqs.field = if a.iqs.field > 0 { a.iqs.field - 1 } else { 8 }
+		}
+		key_down {
+			a.iqs.field = (a.iqs.field + 1) % 9
+		}
+		key_left {
+			match a.iqs.field {
+				0 { a.iqs.ant_path = if a.iqs.ant_path > 0 { a.iqs.ant_path - 1 } else { 3 } }
+				1 { a.iqs.node = if a.iqs.node > 0 { a.iqs.node - 1 } else { 15 } }
+				4 { a.iqs.tx_dump = if a.iqs.tx_dump > 0 { a.iqs.tx_dump - 1 } else { tx_dump_nodes.len - 1 } }
+				else {}
+			}
+		}
+		key_right {
+			match a.iqs.field {
+				0 { a.iqs.ant_path = (a.iqs.ant_path + 1) % 4 }
+				1 { a.iqs.node = (a.iqs.node + 1) % 16 }
+				4 { a.iqs.tx_dump = (a.iqs.tx_dump + 1) % tx_dump_nodes.len }
+				else {}
+			}
+		}
+		key_backspace {
+			if a.iqs.field == 2 && a.iqs.pci.len > 0 {
+				a.iqs.pci = a.iqs.pci[..a.iqs.pci.len - 1]
+			} else if a.iqs.field == 3 && a.iqs.crnti.len > 0 {
+				a.iqs.crnti = a.iqs.crnti[..a.iqs.crnti.len - 1]
+			}
+		}
+		`w`, `W` {
+			a.export_lines('iq_sniffer', a.log_lines)
+		}
+		`q` {
+			a.view = .menu
+		}
+		key_enter, `y`, `Y` {
+			match a.iqs.field {
+				5 {
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RXDFE_SET_IQ_DUMP_ANT_PATH",${a.iqs.ant_path}', 1500)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RXDFE_SET_IQ_DUMP_NODE",${a.iqs.node}', 1500)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RXDFE_TRIGGER_IQ_DUMP",1', 1500)
+				}
+				6 {
+					pci := parse_i32_def(a.iqs.pci, 0)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RX_IQ_CAPTURE_RESET",1', 1500)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RX_IQ_CAPTURE_SET_PCI_LSB",${pci & 0xff}', 1500)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RX_IQ_CAPTURE_SET_PCI_MSB",${(pci >> 8) & 0xff}', 1500)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RX_IQ_CAPTURE_SET_CONDITIONAL_TRIG_VALID",1', 1500)
+				}
+				7 {
+					cr := parse_i32_def(a.iqs.crnti, 65535)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RX_SNIFFER_CRNTI_LOWER_BYTE",${cr & 0xff}', 1500)
+					a.log_send('AT+EGMC=1,"dhl_inject_string","NL1_RX_SNIFFER_CRNTI_UPPER_BYTE",${(cr >> 8) & 0xff}', 1500)
+				}
+				8 {
+					a.log_send('AT+EGMC=1,"dhl_inject_string","${tx_dump_nodes[a.iqs.tx_dump]}",1', 1500)
+					a.log_send('AT+EGMC=1,"dhl_ondemand_dump",1', 2000)
+				}
+				else {}
+			}
+		}
+		else {
+			if k >= `0` && k <= `9` {
+				ch := u8(k).ascii_str()
+				if a.iqs.field == 2 && a.iqs.pci.len < 4 {
+					a.iqs.pci += ch
+				} else if a.iqs.field == 3 && a.iqs.crnti.len < 5 {
+					a.iqs.crnti += ch
+				}
+			}
+		}
+	}
+}
+
 fn (mut a App) chlock_cmd() string {
 	rat_code := chlock_rats[a.cl_rat_i][1]
 	arfcn := if a.cl_arfcn.len > 0 { a.cl_arfcn } else { '0' }
@@ -584,25 +2453,35 @@ fn (mut a App) render_chlock(mut sb strings.Builder) {
 	}
 }
 
+fn (a App) ant_egmc_key() string {
+	// md1rom: EGMC rx_path / nr_rx_path
+	return if a.ant_target == 1 { 'nr_rx_path' } else { 'rx_path' }
+}
+
 fn (mut a App) ant_cmd() string {
+	key := a.ant_egmc_key()
 	if !a.ant_force {
-		return 'AT+EGMC=1,"rx_path",0'
+		return 'AT+EGMC=1,"${key}",0'
 	}
 	m2 := ant_2rx_masks[a.ant_2rx_i].val
 	m4 := ant_4rx_masks[a.ant_4rx_i].val
-	return 'AT+EGMC=1,"rx_path",1,1,${m2},${m4},${m2},${m4}'
+	return 'AT+EGMC=1,"${key}",1,1,${m2},${m4},${m2},${m4}'
 }
 
 fn (mut a App) render_antenna(mut sb strings.Builder) {
-	a.draw_chrome(mut sb, 'antenna rx', 'up/down field  left/right change  enter apply  r refresh  esc menu')
+	a.draw_chrome(mut sb, 'antenna rx', 'up/down field  lr change  enter apply  s rssi  r refresh  esc menu')
 	cur := if a.ant_current.len > 0 { a.ant_current } else { '-' }
 	a.line(mut sb, ' current : ${cur}')
+	if a.ant_rssi.len > 0 {
+		a.line(mut sb, ' rx_rssi : ${a.ant_rssi}')
+	}
 	a.hr(mut sb)
 
 	f_s := if a.ant_force { 'ENABLE (1)' } else { 'DISABLE (0)' }
 	m2 := ant_2rx_masks[a.ant_2rx_i]
 	m4 := ant_4rx_masks[a.ant_4rx_i]
 	rows_txt := [
+		' target   : < ${ant_targets[a.ant_target]} >',
 		' force rx : < ${f_s} >',
 		' 2Rx mask : < ${m2.val} - ${m2.label} >',
 		' 4Rx mask : < ${m4.val} - ${m4.label} >',
@@ -618,7 +2497,7 @@ fn (mut a App) render_antenna(mut sb strings.Builder) {
 	a.line(mut sb, ' \x1b[2mcmd: ${a.ant_cmd()}\x1b[0m')
 	if a.log_lines.len > 0 {
 		a.hr(mut sb)
-		max_l := a.rows - 13
+		max_l := a.rows - 15
 		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
 		for i := start; i < a.log_lines.len; i++ {
 			a.line(mut sb, ' ${a.log_lines[i]}')
@@ -635,6 +2514,7 @@ fn (a App) force_tx_cmd() !string {
 		if a.ftx.mode == 2 {
 			return error('LTE_TDD does not support Read mode')
 		}
+		// md1rom: EGMC lte_tdd_tx_rx
 		return 'AT+EGMC=1,"lte_tdd_tx_rx",${a.ftx.mode},${st_tx},${st_rx}'
 	}
 
@@ -643,12 +2523,14 @@ fn (a App) force_tx_cmd() !string {
 	}
 
 	if rat == 5 {
+		// md1rom: EGMC NrForceTxRx
 		if a.ftx.scope == 0 {
 			return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode + 3},${st_tx},${st_rx},${a.ftx.band}'
 		}
 		return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode},${st_tx},${st_rx},1'
 	}
 
+	// dbg_symbols: rmmi_etxant_hdlr
 	if a.ftx.scope == 0 {
 		return 'AT+ETXANT=${a.ftx.mode + 3},${rat},${st_tx},${a.ftx.band}'
 	}
@@ -753,13 +2635,15 @@ fn (mut a App) handle_force_tx_key(k int) {
 }
 
 fn (mut a App) render_band_5g(mut sb strings.Builder) {
-	a.draw_chrome(mut sb, '5g / ca / bands', 'up/down field  left/right change  enter apply  b bands  m mimo  r refresh  esc menu')
+	a.draw_chrome(mut sb, '5g / ca / bands', 'up/down field  lr change  enter apply  b bands  m mimo  r refresh  esc menu')
 	ca_s := if a.b5_ca_on == 1 { '1 (ON)' } else { '0 (OFF)' }
 	hp_s := if a.b5_hpue == 1 { '1 (ON)' } else { '0 (OFF)' }
+	ts_s := if a.b5_testsim == 1 { '1 (ON)' } else { '0 (OFF)' }
 	rows_txt := [
 		' 5G option (E5GOPT)   : < ${opt_5g_modes[a.b5_opt_i][0]} (${opt_5g_modes[a.b5_opt_i][1]}) >',
 		' LTE CA    (ECASW)    : < ${ca_s} >',
 		' LTE HPUE  (SBP_HPUE) : < ${hp_s} >',
+		' Test SIM  (ETESTSIM) : < ${ts_s} >',
 	]
 	for i, txt in rows_txt {
 		if i == a.b5_field {
@@ -769,7 +2653,7 @@ fn (mut a App) render_band_5g(mut sb strings.Builder) {
 		}
 	}
 	a.hr(mut sb)
-	max_l := a.rows - 10
+	max_l := a.rows - 11
 	limit := if max_l > 0 { max_l } else { 4 }
 	for i, l in a.b5_info {
 		if i >= limit {
@@ -795,6 +2679,7 @@ fn (a App) mimo_eff_vals() [6]int {
 
 fn (a App) mimo_cmd() string {
 	v := a.mimo_eff_vals()
+	// md1rom: EGMC rx_mimo_set
 	return 'AT+EGMC=1,"rx_mimo_set",${v[0]},${v[1]},${v[2]},${v[3]},${v[4]},${v[5]}'
 }
 
@@ -1355,12 +3240,33 @@ fn (mut a App) render_mipi_run(mut sb strings.Builder) {
 	}
 }
 
+fn (a App) format_mipi_dump_export() []string {
+	d := a.mipi_dump_dev
+	mode_s := if a.mipi_dump_ext { 'EXT 0x00..0xFF' } else { 'STD 0x00..0x1F' }
+	mut out := []string{}
+	out << 'MIPI RFFE dump port=${d.port} usid=0x${d.usid:02X} man=0x${d.man_id:04X} (${d.vendor}) [${mode_s}]'
+	out << 'addr   +0 +1 +2 +3 +4 +5 +6 +7'
+	for base := 0; base < a.mipi_dump_regs.len; base += 8 {
+		mut row := '0x${base:02X}:'
+		for off := 0; off < 8; off++ {
+			idx := base + off
+			if idx < a.mipi_dump_regs.len && a.mipi_dump_regs[idx] >= 0 {
+				row += ' ${a.mipi_dump_regs[idx]:02X}'
+			} else {
+				row += ' --'
+			}
+		}
+		out << row
+	}
+	return out
+}
+
 fn (mut a App) render_mipi_dump(mut sb strings.Builder) {
 	d := a.mipi_dump_dev
 	foot := if a.mipi_dump_ext {
-		'left/right page (${a.mipi_dump_page + 1}/8)  s std 0x00..1F  esc back'
+		'lr page (${a.mipi_dump_page + 1}/8)  s std  w save  esc back'
 	} else {
-		'e ext dump 0x00..FF  esc back to scan'
+		'e ext 0x00..FF  w save  esc back'
 	}
 	mode_s := if a.mipi_dump_ext {
 		'EXT page ${a.mipi_dump_page + 1}/8'
@@ -1408,6 +3314,7 @@ fn parse_erftx_bpi(lines []string) (u64, u64, bool) {
 }
 
 fn (a App) dat_cmd() string {
+	// md1rom: +ERFIDX
 	if a.tuner.dat_on {
 		return 'AT+ERFIDX=0,${a.tuner.dat_idx}'
 	}
@@ -1522,17 +3429,29 @@ fn (mut a App) handle_ant_tuner_key(k int) {
 	}
 }
 
-// RfDesenseTxTestBase$1.smali order: channel, afc, band, tsc, pcl, pattern
+fn (mut a App) poll_thermal() {
+	// md1rom: +ETHERMAL
+	r := a.modem.send('AT+ETHERMAL?', 1000, false)
+	if r.lines.len > 0 {
+		a.tx_thermal = r.lines[0]
+	} else {
+		a.tx_thermal = ok_err(r.ok)
+	}
+}
+
+// dbg_symbols: rmmi_erftx_hdlr
 fn (mut a App) gsm_cmd() string {
 	p := gsm_presets[a.gsm_idx]
 	return 'AT+ERFTX=2,1,${p.ch},4100,${p.band},${a.gsm_tsc},${a.gsm_pcl},${a.gsm_pat}'
 }
 
+// dbg_symbols: ETST_TX_DFE_Sinetone_Control_Flow
 fn (mut a App) lte_cmd() string {
 	p := lte_presets[a.lte_idx]
 	return 'AT+ERFTX=6,0,2,${p.band},3,${p.freq},${p.is_fdd},0,0,0,1,0,${a.lte_power}'
 }
 
+// dbg_symbols: MMTST_Nr_Egmc_Cw_Tx
 fn (mut a App) nr_cmd() string {
 	p := nr_presets[a.nr_idx]
 	return 'AT+EGMC=1,"NrForcedTx",2,${p.band},${p.freq},${a.nr_power}'
@@ -1541,15 +3460,16 @@ fn (mut a App) nr_cmd() string {
 fn (mut a App) render_gsm_tx(mut sb strings.Builder) {
 	active := a.tx_active == .gsm
 	foot := if active {
-		'left/right step PCL  s/esc stop & reset'
+		'lr step PCL  t thermal  s/esc stop & reset'
 	} else {
-		'up/down field  left/right value  y start  esc back'
+		'up/down field  lr value  t thermal  y start  esc back'
 	}
 	a.draw_chrome(mut sb, 'gsm 2g tx', foot)
 
 	p := gsm_presets[a.gsm_idx]
 	state_s := if active { '\x1b[7m TX ACTIVE \x1b[0m' } else { 'IDLE' }
-	a.line(mut sb, ' state   : ${state_s}')
+	th_s := if a.tx_thermal.len > 0 { '  |  ${a.tx_thermal}' } else { '' }
+	a.line(mut sb, ' state   : ${state_s}${th_s}')
 	a.hr(mut sb)
 
 	pcl_note := if a.gsm_pcl == p.pcl_max { 'min pwr' } else { 'higher PCL = lower pwr' }
@@ -1589,9 +3509,9 @@ fn (mut a App) render_tx(mut sb strings.Builder, is_nr bool) {
 	title := if is_nr { 'nr cw tx' } else { 'lte cw tx' }
 	active := (is_nr && a.tx_active == .nr) || (!is_nr && a.tx_active == .lte)
 	foot := if active {
-		'left/right step power  s/esc stop & reset'
+		'lr step power  t thermal  s/esc stop & reset'
 	} else {
-		'up/down field  left/right value  y start  esc back'
+		'up/down field  lr value  t thermal  y start  esc back'
 	}
 	a.draw_chrome(mut sb, title, foot)
 
@@ -1600,7 +3520,8 @@ fn (mut a App) render_tx(mut sb strings.Builder, is_nr bool) {
 	cmd := if is_nr { a.nr_cmd() } else { a.lte_cmd() }
 
 	state_s := if active { '\x1b[7m TX ACTIVE \x1b[0m' } else { 'IDLE' }
-	a.line(mut sb, ' state   : ${state_s}')
+	th_s := if a.tx_thermal.len > 0 { '  |  ${a.tx_thermal}' } else { '' }
+	a.line(mut sb, ' state   : ${state_s}${th_s}')
 	a.hr(mut sb)
 
 	f0 := ' band    : < ${preset.label} >'
@@ -1642,11 +3563,180 @@ fn (mut a App) render_digrf(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'digrf test', foot)
 	state_s := if active { '\x1b[7m RUNNING \x1b[0m' } else { 'IDLE' }
 	a.line(mut sb, ' state : ${state_s}')
+	// md1rom: +EGCMD
 	a.line(mut sb, ' start : AT+EGCMD=4896,1,"04"')
 	a.line(mut sb, ' stop  : AT+EGCMD=4896,1,"05"')
 	a.hr(mut sb)
 	for l in a.log_lines {
 		a.line(mut sb, ' ${l}')
+	}
+}
+
+fn (a App) filtered_dhl_presets() []string {
+	if a.dhl.cat_i == 0 {
+		return dhl_presets
+	}
+	mut out := []string{}
+	for s in dhl_presets {
+		match a.dhl.cat_i {
+			1 {
+				if s.contains('RX_') || s.contains('RXDFE_') || s.contains('IQ_CAPTURE') {
+					out << s
+				}
+			}
+			2 {
+				if s.contains('SNIFFER') {
+					out << s
+				}
+			}
+			3 {
+				if s.contains('TPC_') || s.contains('TXPWR_') {
+					out << s
+				}
+			}
+			4 {
+				if s.contains('TXDFE_') {
+					out << s
+				}
+			}
+			else {
+				if s.contains('CTRL_') || s.contains('RRM_') || s.contains('RFD_') || s.contains('TX_') || s.contains('CS_') || s.contains('LPATH_') {
+					out << s
+				}
+			}
+		}
+	}
+	return if out.len > 0 { out } else { dhl_presets }
+}
+
+fn (a App) dhl_inject_cmd() string {
+	// md1rom & dbg_symbols: dhl_inject_string / atp_tst_inject_string_hdlr
+	if a.dhl.arg_str.len > 0 {
+		return 'AT+EGMC=1,"dhl_inject_string","${a.dhl.custom_str}",${a.dhl.arg_str}'
+	}
+	return 'AT+EGMC=1,"dhl_inject_string","${a.dhl.custom_str}"'
+}
+
+fn (mut a App) render_dhl_inject(mut sb strings.Builder) {
+	a.draw_chrome(mut sb, 'dhl / nl1 inject', 'up/down field  tab cat  lr preset  enter send  esc menu')
+	list := a.filtered_dhl_presets()
+	if a.dhl.preset_i >= list.len {
+		a.dhl.preset_i = 0
+	}
+	a.line(mut sb, ' \x1b[1mDHL / NL1 Inject\x1b[0m  cat: [${dhl_cats[a.dhl.cat_i]}]  (${a.dhl.preset_i + 1}/${list.len})')
+	a.hr(mut sb)
+
+	rows_txt := [
+		' preset   : < ${list[a.dhl.preset_i]} >',
+		' string   : ${a.dhl.custom_str}_',
+		' arg/val  : ${a.dhl.arg_str}_',
+	]
+	for i, txt in rows_txt {
+		if i == a.dhl.field {
+			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, txt)
+		}
+	}
+
+	a.hr(mut sb)
+	a.line(mut sb, ' \x1b[2mcmd: ${a.dhl_inject_cmd()}\x1b[0m')
+	a.line(mut sb, ' \x1b[2m(on preset row) [o] query  [d] ondemand dump  [w] save\x1b[0m')
+	if a.log_lines.len > 0 {
+		a.hr(mut sb)
+		max_l := a.rows - 14
+		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
+		for i := start; i < a.log_lines.len; i++ {
+			a.line(mut sb, ' ${a.log_lines[i]}')
+		}
+	}
+}
+
+fn (mut a App) handle_dhl_inject_key(k int) {
+	list := a.filtered_dhl_presets()
+	match k {
+		key_esc {
+			a.view = .menu
+		}
+		key_tab {
+			a.dhl.cat_i = (a.dhl.cat_i + 1) % dhl_cats.len
+			a.dhl.preset_i = 0
+			new_list := a.filtered_dhl_presets()
+			a.dhl.custom_str = new_list[0]
+		}
+		key_up {
+			a.dhl.field = if a.dhl.field > 0 { a.dhl.field - 1 } else { 2 }
+		}
+		key_down {
+			a.dhl.field = (a.dhl.field + 1) % 3
+		}
+		key_left {
+			if a.dhl.field == 0 {
+				a.dhl.preset_i = if a.dhl.preset_i > 0 { a.dhl.preset_i - 1 } else { list.len - 1 }
+				a.dhl.custom_str = list[a.dhl.preset_i]
+			}
+		}
+		key_right {
+			if a.dhl.field == 0 {
+				a.dhl.preset_i = (a.dhl.preset_i + 1) % list.len
+				a.dhl.custom_str = list[a.dhl.preset_i]
+			}
+		}
+		key_backspace {
+			if a.dhl.field == 1 && a.dhl.custom_str.len > 0 {
+				a.dhl.custom_str = a.dhl.custom_str[..a.dhl.custom_str.len - 1]
+			} else if a.dhl.field == 2 && a.dhl.arg_str.len > 0 {
+				a.dhl.arg_str = a.dhl.arg_str[..a.dhl.arg_str.len - 1]
+			}
+		}
+		key_enter {
+			a.log_send(a.dhl_inject_cmd(), 2000)
+		}
+		`y`, `Y` {
+			if a.dhl.field == 0 {
+				a.log_send(a.dhl_inject_cmd(), 2000)
+			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
+				a.dhl.custom_str += u8(k).ascii_str()
+			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
+				a.dhl.arg_str += u8(k).ascii_str()
+			}
+		}
+		`o`, `O` {
+			if a.dhl.field == 0 {
+				// md1rom: EGMC dhl_inject_string
+				a.log_send('AT+EGMC=0,"dhl_inject_string"', 1500)
+			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
+				a.dhl.custom_str += u8(k).ascii_str()
+			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
+				a.dhl.arg_str += u8(k).ascii_str()
+			}
+		}
+		`d`, `D` {
+			if a.dhl.field == 0 {
+				// md1rom: EGMC dhl_ondemand_dump
+				a.log_send('AT+EGMC=1,"dhl_ondemand_dump",1', 2000)
+			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
+				a.dhl.custom_str += u8(k).ascii_str()
+			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
+				a.dhl.arg_str += u8(k).ascii_str()
+			}
+		}
+		`w`, `W` {
+			if a.dhl.field == 0 {
+				a.export_lines('dhl_inject', a.log_lines)
+			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
+				a.dhl.custom_str += u8(k).ascii_str()
+			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
+				a.dhl.arg_str += u8(k).ascii_str()
+			}
+		}
+		else {
+			if a.dhl.field == 1 && k >= 32 && k <= 126 && a.dhl.custom_str.len < 64 {
+				a.dhl.custom_str += u8(k).ascii_str()
+			} else if a.dhl.field == 2 && k >= 32 && k <= 126 && a.dhl.arg_str.len < 24 {
+				a.dhl.arg_str += u8(k).ascii_str()
+			}
+		}
 	}
 }
 
@@ -1684,13 +3774,22 @@ fn (mut a App) render() {
 		.preflight { a.render_preflight(mut sb) }
 		.menu { a.render_menu(mut sb) }
 		.rf_live { a.render_rf_live(mut sb) }
+		.diag { a.render_diag(mut sb) }
+		.rf_scan { a.render_rf_scan(mut sb) }
 		.chlock { a.render_chlock(mut sb) }
+		.net_ctrl { a.render_net_ctrl(mut sb) }
 		.antenna { a.render_antenna(mut sb) }
 		.force_tx { a.render_force_tx(mut sb) }
 		.band_5g { a.render_band_5g(mut sb) }
 		.band_select { a.render_band_select(mut sb) }
 		.rx_mimo { a.render_rx_mimo(mut sb) }
-		.probe { a.render_log_view(mut sb, 'device probe', 'r refresh  esc menu') }
+		.egmc_ctrl { a.render_egmc_ctrl(mut sb) }
+		.ims_pdn { a.render_ims_pdn(mut sb) }
+		.sbp_sim { a.render_sbp_sim(mut sb) }
+		.pwr_misc { a.render_pwr_misc(mut sb) }
+		.tpc_ctrl { a.render_tpc_ctrl(mut sb) }
+		.iq_sniffer { a.render_iq_sniffer(mut sb) }
+		.probe { a.render_log_view(mut sb, 'device probe', 'r refresh  w save  esc menu') }
 		.mipi_cfg { a.render_mipi_cfg(mut sb) }
 		.mipi_run { a.render_mipi_run(mut sb) }
 		.mipi_dump { a.render_mipi_dump(mut sb) }
@@ -1699,6 +3798,7 @@ fn (mut a App) render() {
 		.lte_tx { a.render_tx(mut sb, false) }
 		.nr_tx { a.render_tx(mut sb, true) }
 		.digrf { a.render_digrf(mut sb) }
+		.dhl_inject { a.render_dhl_inject(mut sb) }
 		.console { a.render_console(mut sb) }
 		.reset_confirm { a.render_reset(mut sb) }
 	}
@@ -1709,6 +3809,7 @@ fn (mut a App) stop_active_tx(reset_md bool) {
 	if a.tx_active == .idle {
 		return
 	}
+	// dbg_symbols: rmmi_erftx_hdlr, MMTST_Nr_Egmc_Cw_Tx_Off
 	stop_cmd := match a.tx_active {
 		.gsm { 'AT+ERFTX=2,0' }
 		.lte { 'AT+ERFTX=6,0,0' }
@@ -1722,6 +3823,7 @@ fn (mut a App) stop_active_tx(reset_md bool) {
 	}
 	a.tx_active = .idle
 	if reset_md {
+		// dbg_symbols: atp_cfun_hdlr
 		r := a.modem.send('AT+CFUN=1,1', 2500, false)
 		st := if r.ok { 'OK' } else { 'sent' }
 		a.log_lines << '> AT+CFUN=1,1 -> ${st}'
@@ -1764,6 +3866,7 @@ fn (mut a App) sample_rf() {
 }
 
 fn (mut a App) refresh_chlock() {
+	// md1rom: +EMMCHLCK
 	r := a.modem.send('AT+EMMCHLCK?', 1500, false)
 	st := parse_chlock_response(r.lines)
 	a.cl_state = st
@@ -1783,8 +3886,26 @@ fn (mut a App) refresh_chlock() {
 	a.log_lines << '> AT+EMMCHLCK? -> ${lbl}'
 }
 
+fn (mut a App) sample_ant_rssi() {
+	// md1rom: +ERXRSSI & EGMC NrRssi
+	r1 := a.modem.send('AT+ERXRSSI?', 1000, false)
+	mut parts := []string{}
+	if r1.lines.len > 0 {
+		parts << r1.lines[0]
+	}
+	if a.ant_target == 1 {
+		r2 := a.modem.send('AT+EGMC=0,"NrRssi"', 1000, false)
+		if r2.lines.len > 0 {
+			parts << r2.lines[0]
+		}
+	}
+	a.ant_rssi = if parts.len > 0 { parts.join(' | ') } else { ok_err(r1.ok) }
+}
+
 fn (mut a App) refresh_antenna() {
-	r := a.modem.send('AT+EGMC=0,"rx_path"', 1500, false)
+	// md1rom: EGMC rx_path / nr_rx_path
+	key := a.ant_egmc_key()
+	r := a.modem.send('AT+EGMC=0,"${key}"', 1500, false)
 	a.ant_current = if r.lines.len > 0 { r.lines[0] } else { ok_err(r.ok) }
 	for l in r.lines {
 		if l.starts_with('+EGMC:') {
@@ -1806,10 +3927,12 @@ fn (mut a App) refresh_antenna() {
 			}
 		}
 	}
+	a.sample_ant_rssi()
 }
 
 fn (mut a App) refresh_band_5g() {
 	a.b5_info = []string{}
+	// dbg_symbols: atp_e5gopt_hdlr
 	r1 := a.modem.send('AT+E5GOPT?', 1200, false)
 	for l in r1.lines {
 		a.b5_info << l
@@ -1822,6 +3945,7 @@ fn (mut a App) refresh_band_5g() {
 			}
 		}
 	}
+	// md1rom: +ECASW
 	r2 := a.modem.send('AT+ECASW?', 1200, false)
 	for l in r2.lines {
 		a.b5_info << l
@@ -1830,6 +3954,7 @@ fn (mut a App) refresh_band_5g() {
 			a.b5_ca_on = if val == '1' { 1 } else { 0 }
 		}
 	}
+	// md1rom: +ESBP
 	r_hp := a.modem.send('AT+ESBP=7,"SBP_HPUE"', 1200, false)
 	for l in r_hp.lines {
 		a.b5_info << l
@@ -1838,6 +3963,16 @@ fn (mut a App) refresh_band_5g() {
 			a.b5_hpue = if val == '1' { 1 } else { 0 }
 		}
 	}
+	// dbg_symbols: rmmi_etestsim_hdlr
+	r_ts := a.modem.send('AT+ETESTSIM?', 1200, false)
+	for l in r_ts.lines {
+		a.b5_info << l
+		if l.starts_with('+ETESTSIM:') {
+			val := l.all_after('+ETESTSIM:').trim_space()
+			a.b5_testsim = if val == '1' { 1 } else { 0 }
+		}
+	}
+	// md1rom: +EPBSE / +EPBSEH
 	r3 := a.modem.send('AT+EPBSE?', 1200, false)
 	for l in r3.lines {
 		a.b5_info << l
@@ -1853,27 +3988,24 @@ fn (mut a App) run_probe_view() {
 	a.view = .probe
 	a.render()
 	a.sup = a.modem.probe()
-	a.log_lines = []string{}
 	cmds := [
 		'AT',
+		'AT+EMDVER?',
 		'AT+ERXPATH?',
 		'AT+EGMC=0,"rx_path"',
 		'AT+EGMC=0,"nr_rx_path"',
 		'AT+EGMC=0,"rx_mimo_set"',
+		'AT+EGMC=0,"query_rf_cal_chksum"',
 		'AT+EMMCHLCK?',
 		'AT+E5GOPT?',
 		'AT+ESBP=7,"SBP_HPUE"',
+		'AT+ETESTSIM?',
 		'AT+CESQ',
+		'AT+ECSQ',
 		'AT+CSQ',
 	]
-	for c in cmds {
-		r := a.modem.send_retry(c, 1500, 1, false)
-		st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
-		a.log_lines << '> ${c}  [${st} ${r.elapsed}ms]'
-		for l in r.lines {
-			a.log_lines << '  ${l}'
-		}
-	}
+	out, _ := a.run_cmd_batch(cmds, 1500)
+	a.log_lines = out
 }
 
 fn (mut a App) run_mipi_scan() {
@@ -1884,6 +4016,7 @@ fn (mut a App) run_mipi_scan() {
 	a.mipi_progress = 'entering non-signaling mode (CFUN=0, EGCMD=53)...'
 	a.render()
 
+	// dbg_symbols: atp_cfun_hdlr, rmmi_erftx_hdlr
 	a.modem.send('AT+CFUN=0', 2500, false)
 	a.modem.send('AT+EGCMD=53', 1500, false)
 
@@ -1899,6 +4032,7 @@ fn (mut a App) run_mipi_scan() {
 				break
 			}
 
+			// md1rom: +ERFTX MIPI read
 			r1e := a.modem.send('AT+ERFTX=12,0,0,${port},0,${usid},30', 700, false)
 			if v1e := parse_erftx_val(r1e.lines) {
 				if v1e != 0 && v1e != 0xff {
@@ -2037,46 +4171,101 @@ fn (mut a App) handle_key(k int) {
 							a.sample_rf()
 						}
 						1 {
+							a.run_diag_tab(0, false)
+						}
+						2 {
+							a.view = .rf_scan
+							a.run_rf_scan(0)
+						}
+						3 {
 							a.cl_field = 0
 							a.view = .chlock
 							a.refresh_chlock()
 						}
-						2 {
+						4 {
+							a.net.field = 0
+							a.view = .net_ctrl
+							a.refresh_net_ctrl()
+						}
+						5 {
 							a.ant_field = 0
 							a.view = .antenna
 							a.refresh_antenna()
 						}
-						3 {
+						6 {
 							a.ftx.field = 0
 							a.view = .force_tx
 						}
-						4 {
+						7 {
 							a.b5_field = 0
 							a.view = .band_5g
 							a.refresh_band_5g()
 						}
-						5 { a.run_probe_view() }
-						6 { a.view = .mipi_cfg }
-						7 {
+						8 {
+							a.egmc.field = 0
+							a.view = .egmc_ctrl
+						}
+						9 {
+							a.view = .ims_pdn
+							a.load_ims_pdn(0)
+						}
+						10 {
+							a.sbp.field = 0
+							a.view = .sbp_sim
+							a.load_sbp_sim(0)
+						}
+						11 {
+							a.pwr.field = 0
+							a.view = .pwr_misc
+							a.refresh_pwr_misc()
+						}
+						12 {
+							a.tpc.field = 0
+							a.view = .tpc_ctrl
+						}
+						13 {
+							a.iqs.field = 0
+							a.view = .iq_sniffer
+						}
+						14 {
+							a.run_probe_view()
+						}
+						15 {
+							a.view = .mipi_cfg
+						}
+						16 {
 							a.tuner.field = 0
 							a.view = .ant_tuner
 						}
-						8 {
+						17 {
 							a.gsm_field = 0
 							a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
 							a.view = .gsm_tx
+							a.poll_thermal()
 						}
-						9 {
+						18 {
 							a.tx_field = 0
 							a.view = .lte_tx
+							a.poll_thermal()
 						}
-						10 {
+						19 {
 							a.tx_field = 0
 							a.view = .nr_tx
+							a.poll_thermal()
 						}
-						11 { a.view = .digrf }
-						12 { a.view = .console }
-						13 { a.view = .reset_confirm }
+						20 {
+							a.view = .digrf
+						}
+						21 {
+							a.dhl.field = 0
+							a.view = .dhl_inject
+						}
+						22 {
+							a.view = .console
+						}
+						23 {
+							a.view = .reset_confirm
+						}
 						else {}
 					}
 				}
@@ -2105,6 +4294,12 @@ fn (mut a App) handle_key(k int) {
 				}
 				else {}
 			}
+		}
+		.diag {
+			a.handle_diag_key(k)
+		}
+		.rf_scan {
+			a.handle_rf_scan_key(k)
 		}
 		.chlock {
 			match k {
@@ -2173,18 +4368,24 @@ fn (mut a App) handle_key(k int) {
 				}
 			}
 		}
+		.net_ctrl {
+			a.handle_net_ctrl_key(k)
+		}
 		.antenna {
 			match k {
 				key_up, `k` {
-					a.ant_field = if a.ant_field > 0 { a.ant_field - 1 } else { 2 }
+					a.ant_field = if a.ant_field > 0 { a.ant_field - 1 } else { 3 }
 				}
 				key_down, `j` {
-					a.ant_field = (a.ant_field + 1) % 3
+					a.ant_field = (a.ant_field + 1) % 4
 				}
 				key_left, `h` {
 					if a.ant_field == 0 {
-						a.ant_force = !a.ant_force
+						a.ant_target = 1 - a.ant_target
+						a.refresh_antenna()
 					} else if a.ant_field == 1 {
+						a.ant_force = !a.ant_force
+					} else if a.ant_field == 2 {
 						a.ant_2rx_i = if a.ant_2rx_i > 0 { a.ant_2rx_i - 1 } else { ant_2rx_masks.len - 1 }
 					} else {
 						a.ant_4rx_i = if a.ant_4rx_i > 0 { a.ant_4rx_i - 1 } else { ant_4rx_masks.len - 1 }
@@ -2192,8 +4393,11 @@ fn (mut a App) handle_key(k int) {
 				}
 				key_right, `l` {
 					if a.ant_field == 0 {
-						a.ant_force = !a.ant_force
+						a.ant_target = 1 - a.ant_target
+						a.refresh_antenna()
 					} else if a.ant_field == 1 {
+						a.ant_force = !a.ant_force
+					} else if a.ant_field == 2 {
 						a.ant_2rx_i = (a.ant_2rx_i + 1) % ant_2rx_masks.len
 					} else {
 						a.ant_4rx_i = (a.ant_4rx_i + 1) % ant_4rx_masks.len
@@ -2204,6 +4408,10 @@ fn (mut a App) handle_key(k int) {
 					r := a.modem.send(cmd, 2000, false)
 					a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
 					a.refresh_antenna()
+				}
+				`s`, `S` {
+					a.sample_ant_rssi()
+					a.log_lines << '> rx_rssi -> ${a.ant_rssi}'
 				}
 				`r` {
 					a.refresh_antenna()
@@ -2220,18 +4428,20 @@ fn (mut a App) handle_key(k int) {
 		.band_5g {
 			match k {
 				key_up, `k` {
-					a.b5_field = if a.b5_field > 0 { a.b5_field - 1 } else { 2 }
+					a.b5_field = if a.b5_field > 0 { a.b5_field - 1 } else { 3 }
 				}
 				key_down, `j` {
-					a.b5_field = (a.b5_field + 1) % 3
+					a.b5_field = (a.b5_field + 1) % 4
 				}
 				key_left, `h` {
 					if a.b5_field == 0 {
 						a.b5_opt_i = if a.b5_opt_i > 0 { a.b5_opt_i - 1 } else { opt_5g_modes.len - 1 }
 					} else if a.b5_field == 1 {
 						a.b5_ca_on = 1 - a.b5_ca_on
-					} else {
+					} else if a.b5_field == 2 {
 						a.b5_hpue = 1 - a.b5_hpue
+					} else {
+						a.b5_testsim = 1 - a.b5_testsim
 					}
 				}
 				key_right, `l` {
@@ -2239,8 +4449,10 @@ fn (mut a App) handle_key(k int) {
 						a.b5_opt_i = (a.b5_opt_i + 1) % opt_5g_modes.len
 					} else if a.b5_field == 1 {
 						a.b5_ca_on = 1 - a.b5_ca_on
-					} else {
+					} else if a.b5_field == 2 {
 						a.b5_hpue = 1 - a.b5_hpue
+					} else {
+						a.b5_testsim = 1 - a.b5_testsim
 					}
 				}
 				key_enter {
@@ -2252,8 +4464,13 @@ fn (mut a App) handle_key(k int) {
 						cmd := 'AT+ECASW=${a.b5_ca_on}'
 						r := a.modem.send(cmd, 2000, false)
 						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
-					} else {
+					} else if a.b5_field == 2 {
 						cmd := 'AT+ESBP=5,"SBP_HPUE",${a.b5_hpue}'
+						r := a.modem.send(cmd, 2000, false)
+						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+					} else {
+						// dbg_symbols: rmmi_etestsim_hdlr
+						cmd := 'AT+ETESTSIM=${a.b5_testsim}'
 						r := a.modem.send(cmd, 2000, false)
 						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 					}
@@ -2283,9 +4500,28 @@ fn (mut a App) handle_key(k int) {
 		.rx_mimo {
 			a.handle_rx_mimo_key(k)
 		}
+		.egmc_ctrl {
+			a.handle_egmc_ctrl_key(k)
+		}
+		.ims_pdn {
+			a.handle_ims_pdn_key(k)
+		}
+		.sbp_sim {
+			a.handle_sbp_sim_key(k)
+		}
+		.pwr_misc {
+			a.handle_pwr_misc_key(k)
+		}
+		.tpc_ctrl {
+			a.handle_tpc_ctrl_key(k)
+		}
+		.iq_sniffer {
+			a.handle_iq_sniffer_key(k)
+		}
 		.probe {
 			match k {
 				`r` { a.run_probe_view() }
+				`w`, `W` { a.export_lines('probe', a.log_lines) }
 				key_esc, `q` { a.view = .menu }
 				else {}
 			}
@@ -2352,6 +4588,10 @@ fn (mut a App) handle_key(k int) {
 						a.run_mipi_dump(a.mipi_dump_dev, false)
 					}
 				}
+				`w`, `W` {
+					tag := 'mipi_p${a.mipi_dump_dev.port}_u${a.mipi_dump_dev.usid:02x}'
+					a.export_lines(tag, a.format_mipi_dump_export())
+				}
 				key_left, `h` {
 					if a.mipi_dump_ext {
 						a.mipi_dump_page = if a.mipi_dump_page > 0 { a.mipi_dump_page - 1 } else { 7 }
@@ -2386,6 +4626,7 @@ fn (mut a App) handle_key(k int) {
 				match k {
 					`y`, `Y` {
 						a.log_lines = []string{}
+						// dbg_symbols: atp_efun_hdlr
 						r0 := a.modem.send('AT+EFUN=0', 2000, false)
 						a.log_lines << '> AT+EFUN=0 -> ${ok_err(r0.ok)}'
 						r1 := a.modem.send('AT+EGCMD=4896,1,"04"', 2000, false)
@@ -2403,6 +4644,9 @@ fn (mut a App) handle_key(k int) {
 					else {}
 				}
 			}
+		}
+		.dhl_inject {
+			a.handle_dhl_inject_key(k)
 		}
 		.console {
 			match k {
@@ -2491,6 +4735,10 @@ fn (mut a App) handle_gsm_key(k int) {
 					a.log_lines << '> PCL ${a.gsm_pcl} -> ${ok_err(r.ok)}'
 				}
 			}
+			`t`, `T` {
+				a.poll_thermal()
+				a.log_lines << '> thermal -> ${a.tx_thermal}'
+			}
 			`s`, `S`, key_esc, `q` {
 				a.stop_active_tx(true)
 			}
@@ -2530,6 +4778,10 @@ fn (mut a App) handle_gsm_key(k int) {
 				a.gsm_pat++
 			}
 		}
+		`t`, `T` {
+			a.poll_thermal()
+			a.log_lines << '> thermal -> ${a.tx_thermal}'
+		}
 		`y`, `Y` {
 			a.log_lines = []string{}
 			r0 := a.modem.send('AT+EFUN=0', 2500, false)
@@ -2543,6 +4795,7 @@ fn (mut a App) handle_gsm_key(k int) {
 			if r1.ok {
 				a.tx_active = .gsm
 			}
+			a.poll_thermal()
 		}
 		key_esc, `q` {
 			a.view = .menu
@@ -2576,6 +4829,10 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 					r := a.modem.send(a.lte_cmd(), 2000, false)
 					a.log_lines << '> power ${a.lte_power} dBm -> ${ok_err(r.ok)}'
 				}
+			}
+			`t`, `T` {
+				a.poll_thermal()
+				a.log_lines << '> thermal -> ${a.tx_thermal}'
 			}
 			`s`, `S`, key_esc, `q` {
 				a.stop_active_tx(true)
@@ -2619,6 +4876,10 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 				}
 			}
 		}
+		`t`, `T` {
+			a.poll_thermal()
+			a.log_lines << '> thermal -> ${a.tx_thermal}'
+		}
 		`y`, `Y` {
 			a.log_lines = []string{}
 			r0 := a.modem.send('AT+EFUN=0', 2500, false)
@@ -2632,6 +4893,7 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 			if r1.ok {
 				a.tx_active = if is_nr { .nr } else { .lte }
 			}
+			a.poll_thermal()
 		}
 		key_esc, `q` {
 			a.view = .menu
