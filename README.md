@@ -1,13 +1,13 @@
-# mediashit
+# mod_them
 
-Interactive TUI for MediaTek ATCI RF diagnostics, band/antenna control, MIPI RFFE scans, and test-mode TX on rooted Android, needs a TTY unless run with `--probe`.
+Interactive TUI for MediaTek(stable)/Qcom(not fully tested) ATCI RF diagnostics, band/antenna control, MIPI RFFE scans, and test-mode TX on rooted Android, needs a TTY unless run with `--probe`.
 
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-0060DF?style=flat&logo=mozilla&logoColor=white&labelColor=202124)](https://opensource.org/licenses/MPL-2.0)
 
 ## Usage
 
 ```sh
-mediashit [options]
+mod_em [options]
 ```
 
 - `-p, --port <1|2|path>` - ATCI device path or index (default: `/dev/radio/atci1`).
@@ -15,7 +15,7 @@ mediashit [options]
 - `-v, --version` - print version.
 - `-h, --help` - print help.
 
-Exports (`w`) save to `/sdcard/mediashit_<tag>_<unix_ts>.txt`.
+Exports (`w`) save to `/sdcard/mod_em_<tag>_<unix_ts>.txt`.
 
 ## Global Keys
 
