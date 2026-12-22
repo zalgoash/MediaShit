@@ -768,7 +768,7 @@ fn (mut a App) export_lines(tag string, lines []string) {
 		return
 	}
 	ts := time.now().unix()
-	path := '/sdcard/mediashit_${tag}_${ts}.txt'
+	path := '/sdcard/mod_em_${tag}_${ts}.txt'
 	os.write_file(path, lines.join('\n') + '\n') or {
 		a.status_msg = 'save failed: ${err.msg()}'
 		return
@@ -1039,7 +1039,7 @@ fn (mut a App) flush_frame(mut sb strings.Builder) {
 fn (mut a App) draw_chrome(mut sb strings.Builder, subtitle string, footer string) {
 	sb.write_string('\x1b[2J\x1b[H\x1b[0m')
 	right := '[${a.modem.port_name()}]'
-	left := if subtitle.len > 0 { ' mediashit / ${subtitle}' } else { ' mediashit v${app_version}' }
+	left := if subtitle.len > 0 { ' mod_em / ${subtitle}' } else { ' mod_em v${app_version}' }
 	gap := a.cols - left.runes().len - right.runes().len - 1
 	header := if gap > 0 {
 		left + rep(` `, gap) + right + ' '
@@ -4903,10 +4903,10 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 }
 
 fn print_usage() {
-	println('mediashit v${app_version} - MediaTek ATCI RF diagnostic TUI')
+	println('mod_em v${app_version} - MediaTek ATCI RF diagnostic TUI')
 	println('')
 	println('Usage:')
-	println('  mediashit [options]')
+	println('  mod_em [options]')
 	println('')
 	println('Options:')
 	println('  -p, --port <1|2|path>   Select ATCI device (default: /dev/radio/atci1)')
@@ -4918,7 +4918,7 @@ fn print_usage() {
 fn run_cli_probe(mut m Modem) int {
 	sup := m.probe()
 	m.close()
-	println('mediashit v${app_version} probe')
+	println('mod_em v${app_version} probe')
 	println('uid       : ${sup.uid}')
 	println('port      : ${sup.port_path} -> ${sup.real_path}')
 	println('at_alive  : ${sup.at_alive}')
@@ -4948,7 +4948,7 @@ fn main() {
 				return
 			}
 			'-v', '--version' {
-				println('mediashit ${app_version}')
+				println('mod_em ${app_version}')
 				return
 			}
 			'--probe' {
@@ -4969,7 +4969,7 @@ fn main() {
 				}
 			}
 			else {
-				eprintln('mediashit: unknown option: ${arg}')
+				eprintln('mod_em: unknown option: ${arg}')
 				exit(2)
 			}
 		}
@@ -4981,7 +4981,7 @@ fn main() {
 	}
 
 	if C.ms_term_enter_raw() != 0 {
-		eprintln('mediashit: requires an interactive tty (use --probe for non-tty)')
+		eprintln('mod_em: requires an interactive tty (use --probe for non-tty)')
 		exit(1)
 	}
 	defer {
