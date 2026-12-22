@@ -1,6 +1,6 @@
 Module {
 	name: 'mod_em'
-	description: 'ATCI diagnostic TUI for MediaTek/Qcom modems'
+	description: 'ATCI diagnostic TUI for Mtk/Qcom modems'
 	version: '1.0.0'
 	license: 'MPL2.0'
 	dependencies: []
