@@ -150,14 +150,14 @@ mut:
 
 struct NetCtrlState {
 mut:
-	field   int
-	rat_i   int = 6
-	eemode  int
-	egtype  int
-	efd     int
-	ecamp   int
-	edrat   int
-	info    []string
+	field  int
+	rat_i  int = 6
+	eemode int
+	egtype int
+	efd    int
+	ecamp  int
+	edrat  int
+	info   []string
 }
 
 struct EgmcCtrlState {
@@ -166,19 +166,18 @@ mut:
 	key_i  int
 	custom string
 	args   string = '1'
-	scroll int
 }
 
 struct ImsPdnState {
 mut:
-	tab     int
-	field   int
-	volte   int = 1
-	ims_ps  int = 1
-	hvolte  int
-	roam    int
-	scroll  int
-	lines   []string
+	tab    int
+	field  int
+	volte  int = 1
+	ims_ps int = 1
+	hvolte int
+	roam   int
+	scroll int
+	lines  []string
 }
 
 struct SbpSimState {
@@ -204,13 +203,11 @@ mut:
 
 struct TpcCtrlState {
 mut:
-	field   int
-	path    int
-	pa_idx  int
-	rf_idx  int
-	gbb2    int
-	pwr_lim string = '23'
-	scroll  int
+	field  int
+	path   int
+	pa_idx int
+	rf_idx int
+	gbb2   int
 }
 
 struct IqSnifferState {
@@ -220,8 +217,6 @@ mut:
 	node     int
 	pci      string = '0'
 	crnti    string = '65535'
-	rsrp_lo  string = '-120'
-	rsrp_hi  string = '-60'
 	tx_dump  int
 }
 
@@ -237,8 +232,9 @@ const diag_tabs = [
 	'Syntax',
 ]
 
+const ims_tabs = ['IMS/VoLTE', 'PDN/APN/URSP', 'IMS Toggles']
+const sbp_tabs = ['SBP/Cfg', 'SIM/App', 'SIM-Lock']
 const ant_targets = ['LTE (rx_path)', 'NR (nr_rx_path)']
-
 const dhl_cats = ['All', 'RX/IQ', 'Sniffer', 'TPC/PWR', 'TXDFE', 'CTRL/RRM']
 
 const dhl_presets = [
@@ -511,7 +507,6 @@ const tas_rats = [
 ]
 
 const tas_modes = ['Disable', 'Enable', 'Read']
-
 const tas_scopes = ['By band (temp)', 'By RAT (NVRAM!)']
 
 const gsm_presets = [
@@ -627,7 +622,6 @@ mut:
 	rf_last_poll i64
 
 	diag DiagState
-
 	rfs  RfScanState
 	net  NetCtrlState
 	egmc EgmcCtrlState
@@ -700,6 +694,45 @@ fn ok_err(ok bool) string {
 	return if ok { 'OK' } else { 'ERR' }
 }
 
+fn cmd_status(ok bool, timed_out bool) string {
+	if ok {
+		return 'OK'
+	}
+	if timed_out {
+		return 'TIMEOUT'
+	}
+	return 'ERR'
+}
+
+fn min_i(a int, b int) int {
+	return if a < b { a } else { b }
+}
+
+fn max_i(a int, b int) int {
+	return if a > b { a } else { b }
+}
+
+fn clamp_i(v int, lo int, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+fn wrap_idx(cur int, delta int, count int) int {
+	if count <= 0 {
+		return 0
+	}
+	mut next := (cur + delta) % count
+	if next < 0 {
+		next += count
+	}
+	return next
+}
+
 fn rep(c u8, n int) string {
 	if n <= 0 {
 		return ''
@@ -734,30 +767,35 @@ fn meter_bar(val int, min_v int, max_v int, width int) string {
 	if width <= 2 {
 		return ''
 	}
-	mut v := val
-	if v < min_v {
-		v = min_v
-	}
-	if v > max_v {
-		v = max_v
-	}
+	v := clamp_i(val, min_v, max_v)
 	span := if max_v > min_v { max_v - min_v } else { 1 }
 	filled := ((v - min_v) * width) / span
 	return '[' + rep(`#`, filled) + rep(`-`, width - filled) + ']'
 }
 
+fn edit_text(s string, k int, max_len int, digits_only bool) string {
+	if k == key_backspace {
+		return if s.len > 0 { s[..s.len - 1] } else { s }
+	}
+	valid := if digits_only { k >= `0` && k <= `9` } else { k >= 32 && k <= 126 }
+	if valid && s.len < max_len {
+		return s + u8(k).ascii_str()
+	}
+	return s
+}
+
 fn (mut a App) export_lines(tag string, lines []string) {
 	if lines.len == 0 {
-		a.status_msg = 'nothing to export'
+		a.status_msg = 'empty'
 		return
 	}
 	ts := time.now().unix()
 	path := '/sdcard/mod_em_${tag}_${ts}.txt'
 	os.write_file(path, lines.join('\n') + '\n') or {
-		a.status_msg = 'save failed: ${err.msg()}'
+		a.status_msg = 'save fail: ${err.msg()}'
 		return
 	}
-	a.status_msg = 'saved -> ${path}'
+	a.status_msg = 'saved ${path}'
 }
 
 fn decode_erat_name(code int) string {
@@ -791,8 +829,8 @@ fn decode_reg_stat(s int) string {
 	}
 }
 
-fn decode_act_name(a int) string {
-	return match a {
+fn decode_act_name(act int) string {
+	return match act {
 		0 { 'GSM' }
 		2 { 'UTRAN' }
 		3 { 'EDGE' }
@@ -801,7 +839,7 @@ fn decode_act_name(a int) string {
 		6 { 'HSPA+' }
 		7 { 'LTE' }
 		11, 12, 13 { 'NR' }
-		else { 'AcT(${a})' }
+		else { 'AcT(${act})' }
 	}
 }
 
@@ -827,141 +865,128 @@ fn fmt_temp_c(v int) string {
 	return '${v} C'
 }
 
+fn format_at_line(l string) []string {
+	if l.starts_with('+ETHERMAL:') {
+		p := l.all_after('+ETHERMAL:').replace(' ', '').split(',')
+		if p.len >= 2 {
+			t0 := parse_i32_def(p[0], 0)
+			t1 := parse_i32_def(p[1], 0)
+			return ['  Thermal   : zone0=${fmt_temp_c(t0)}  zone1=${fmt_temp_c(t1)}']
+		}
+	} else if l.starts_with('+ERXRSSI:') {
+		p := l.all_after('+ERXRSSI:').replace(' ', '').split(',')
+		mut segs := []string{}
+		for i, v_s in p {
+			v := parse_i32_def(v_s, -32768)
+			segs << if v > -200 && v < 50 { 'Rx${i}=${v}dBm' } else { 'Rx${i}=n/a' }
+		}
+		if segs.len > 0 {
+			return ['  RX RSSI   : ' + segs.join(' | ')]
+		}
+	} else if l.starts_with('+ETXPWR:') {
+		p := l.all_after('+ETXPWR:').replace(' ', '').split(',')
+		if p.len >= 2 {
+			rat := parse_i32_def(p[0], -1)
+			pwr := parse_i32_def(p[1], 0)
+			return ['  TX Power  : ${decode_act_name(rat)}  pwr=${pwr} dBm']
+		}
+	} else if l.starts_with('+ERAT:') {
+		p := l.all_after('+ERAT:').replace(' ', '').split(',')
+		if p.len >= 1 && !p[0].starts_with('(') {
+			m := parse_i32_def(p[0], -1)
+			pref := if p.len >= 2 { ' pref=${decode_erat_name(parse_i32_def(p[1], -1))}' } else { '' }
+			return ['  RAT Mode  : ${decode_erat_name(m)} (${m})${pref}']
+		}
+	} else if l.starts_with('+E5GOPT:') {
+		v := l.all_after('+E5GOPT:').trim_space()
+		lbl := match v {
+			'1' { 'NSA only' }
+			'3' { 'SA only' }
+			'5' { 'SA + NSA' }
+			'7' { 'Auto' }
+			else { 'Mode ${v}' }
+		}
+		return ['  5G Option : ${lbl} (${v})']
+	} else if l.starts_with('+ELTEBWINFO:') {
+		p := l.all_after('+ELTEBWINFO:').replace(' ', '').split(',')
+		if p.len >= 1 && !p[0].starts_with('(') {
+			bw := parse_i32_def(p[0], -1)
+			return ['  LTE BW    : ${decode_lte_bw(bw)} (idx=${bw})']
+		}
+	} else if l.starts_with('+ECAINFO:') {
+		p := l.all_after('+ECAINFO:').replace(' ', '').split(',')
+		if p.len >= 6 {
+			pcell := decode_lte_bw(parse_i32_def(p[1], -1))
+			scell := decode_lte_bw(parse_i32_def(p[3], -1))
+			return ['  CA Info   : state=${p[0]} pcell_bw=${pcell} scell=${p[2]} bw=${scell} f=${p[4]},${p[5]}']
+		}
+	} else if l.starts_with('+ESCELLINFO:') {
+		p := l.all_after('+ESCELLINFO:').replace(' ', '').split(',')
+		if p.len >= 4 {
+			bw := decode_lte_bw(parse_i32_def(p[3], -1))
+			return ['  SCell     : arfcn=${p[0]} pci=${p[1]} band=${p[2]} bw=${bw}']
+		}
+	} else if l.starts_with('+EREG:') || l.starts_with('+EGREG:') || l.starts_with('+ECEREG:')
+		|| l.starts_with('+ECGREG:') {
+		tag := l.all_before(':')
+		p := l.all_after(':').replace('"', '').replace(' ', '').split(',')
+		if p.len >= 2 && !p[0].starts_with('(') {
+			st := decode_reg_stat(parse_i32_def(p[1], -1))
+			lac := if p.len >= 3 { ' tac/lac=0x${p[2]}' } else { '' }
+			cid := if p.len >= 4 { ' cid=0x${p[3]}' } else { '' }
+			act := if p.len >= 5 { ' act=${decode_act_name(parse_i32_def(p[4], -1))}' } else { '' }
+			return ['  ${tag:<9} : ${st}${lac}${cid}${act}']
+		}
+	} else if l.starts_with('+EMDVER:') {
+		p := l.all_after('+EMDVER:').trim_space().split(',')
+		if p.len >= 2 {
+			return ['  Baseband  : ${p[0]}', '  Build     : ${p[1]}']
+		}
+	} else if l.starts_with('+ECSQ:') {
+		p := l.all_after('+ECSQ:').replace(' ', '').split(',')
+		if p.len >= 7 && !p[0].starts_with('(') {
+			return ['  ECSQ      : act=${decode_act_name(parse_i32_def(p[0], -1))} rssi=${p[1]} rscp=${p[2]} ecn0=${p[3]} rsrq=${p[4]} rsrp=${p[5]}']
+		}
+	} else if l.starts_with('+ECACOMB:') {
+		body := l.all_after('+ECACOMB:').replace('"', '').trim_space()
+		combos := body.split(';')
+		if combos.len > 1 {
+			mut out := []string{}
+			for idx, cb in combos {
+				if cb.len > 0 {
+					out << '  CA#${idx + 1:<2}     : ${cb}'
+				}
+			}
+			return out
+		}
+	} else if l.starts_with('+EGMC:') {
+		p := l.all_after('+EGMC:').replace('"', '').trim_space().split(',')
+		if p.len >= 5 && (p[0] == 'rx_path' || p[0] == 'nr_rx_path') {
+			return ['  ${p[0]:<10}: force=${p[1]} 2Rx=${p[3]} 4Rx=${p[4]}']
+		} else if p.len >= 7 && p[0] == 'rx_mimo_set' {
+			return ['  rx_mimo   : en=${p[1]} 4x4=${p[2]} cca4x4=${p[3]} ras4x2=${p[4]} cca4x2=${p[5]} ras2x1=${p[6]}']
+		} else if p.len >= 2 {
+			return ['  ${p[0]:<10}: ' + p[1..].join(', ')]
+		}
+	} else if l.starts_with('+EPDN:') || l.starts_with('+EIF:') {
+		tag := l.all_before(':')
+		p := l.all_after(':').replace('"', '').trim_space().split(',')
+		if p.len >= 2 {
+			return ['  ${tag:<6}    : ' + p.join(' | ')]
+		}
+	} else if l.starts_with('+EIMSINFO:') {
+		p := l.all_after('+EIMSINFO:').replace('"', '').split(',')
+		if p.len >= 4 {
+			return ['  IMS Info  : state=${p[0]} cid=${p[1]} rat=${p[2]} ip=${p[3]}']
+		}
+	}
+	return ['  ${l}']
+}
+
 fn format_at_lines(cmd string, raw []string) []string {
 	mut out := []string{}
 	for l in raw {
-		if l.starts_with('+ETHERMAL:') {
-			p := l.all_after('+ETHERMAL:').replace(' ', '').split(',')
-			if p.len >= 2 {
-				t0 := parse_i32_def(p[0], 0)
-				t1 := parse_i32_def(p[1], 0)
-				out << '  Thermal   : zone0=${fmt_temp_c(t0)}  zone1=${fmt_temp_c(t1)}'
-				continue
-			}
-		} else if l.starts_with('+ERXRSSI:') {
-			p := l.all_after('+ERXRSSI:').replace(' ', '').split(',')
-			mut segs := []string{}
-			for i, v_s in p {
-				v := parse_i32_def(v_s, -32768)
-				if v > -200 && v < 50 {
-					segs << 'Rx${i}=${v}dBm'
-				} else {
-					segs << 'Rx${i}=n/a'
-				}
-			}
-			if segs.len > 0 {
-				out << '  RX RSSI   : ' + segs.join(' | ')
-				continue
-			}
-		} else if l.starts_with('+ETXPWR:') {
-			p := l.all_after('+ETXPWR:').replace(' ', '').split(',')
-			if p.len >= 2 {
-				rat := parse_i32_def(p[0], -1)
-				pwr := parse_i32_def(p[1], 0)
-				out << '  TX Power  : ${decode_act_name(rat)}  pwr=${pwr} dBm'
-				continue
-			}
-		} else if l.starts_with('+ERAT:') {
-			p := l.all_after('+ERAT:').replace(' ', '').split(',')
-			if p.len >= 1 && !p[0].starts_with('(') {
-				m := parse_i32_def(p[0], -1)
-				pref := if p.len >= 2 { ' pref=${decode_erat_name(parse_i32_def(p[1], -1))}' } else { '' }
-				out << '  RAT Mode  : ${decode_erat_name(m)} (${m})${pref}'
-				continue
-			}
-		} else if l.starts_with('+E5GOPT:') {
-			v := l.all_after('+E5GOPT:').trim_space()
-			lbl := match v {
-				'1' { 'NSA only' }
-				'3' { 'SA only' }
-				'5' { 'SA + NSA' }
-				'7' { 'Auto' }
-				else { 'Mode ${v}' }
-			}
-			out << '  5G Option : ${lbl} (${v})'
-			continue
-		} else if l.starts_with('+ELTEBWINFO:') {
-			p := l.all_after('+ELTEBWINFO:').replace(' ', '').split(',')
-			if p.len >= 1 && !p[0].starts_with('(') {
-				bw := parse_i32_def(p[0], -1)
-				out << '  LTE BW    : ${decode_lte_bw(bw)} (idx=${bw})'
-				continue
-			}
-		} else if l.starts_with('+ECAINFO:') {
-			p := l.all_after('+ECAINFO:').replace(' ', '').split(',')
-			if p.len >= 6 {
-				out << '  CA Info   : state=${p[0]} pcell_bw=${decode_lte_bw(parse_i32_def(p[1], -1))} scell=${p[2]} bw=${decode_lte_bw(parse_i32_def(p[3], -1))} f=${p[4]},${p[5]}'
-				continue
-			}
-		} else if l.starts_with('+ESCELLINFO:') {
-			p := l.all_after('+ESCELLINFO:').replace(' ', '').split(',')
-			if p.len >= 4 {
-				out << '  SCell     : arfcn=${p[0]} pci=${p[1]} band=${p[2]} bw=${decode_lte_bw(parse_i32_def(p[3], -1))}'
-				continue
-			}
-		} else if l.starts_with('+EREG:') || l.starts_with('+EGREG:') || l.starts_with('+ECEREG:') || l.starts_with('+ECGREG:') {
-			tag := l.all_before(':')
-			p := l.all_after(':').replace('"', '').replace(' ', '').split(',')
-			if p.len >= 2 && !p[0].starts_with('(') {
-				st := decode_reg_stat(parse_i32_def(p[1], -1))
-				lac := if p.len >= 3 { ' tac/lac=0x${p[2]}' } else { '' }
-				cid := if p.len >= 4 { ' cid=0x${p[3]}' } else { '' }
-				act := if p.len >= 5 { ' act=${decode_act_name(parse_i32_def(p[4], -1))}' } else { '' }
-				out << '  ${tag:<9} : ${st}${lac}${cid}${act}'
-				continue
-			}
-		} else if l.starts_with('+EMDVER:') {
-			p := l.all_after('+EMDVER:').trim_space().split(',')
-			if p.len >= 2 {
-				out << '  Baseband  : ${p[0]}'
-				out << '  Build     : ${p[1]}'
-				continue
-			}
-		} else if l.starts_with('+ECSQ:') {
-			p := l.all_after('+ECSQ:').replace(' ', '').split(',')
-			if p.len >= 7 && !p[0].starts_with('(') {
-				out << '  ECSQ      : act=${decode_act_name(parse_i32_def(p[0], -1))} rssi=${p[1]} rscp=${p[2]} ecn0=${p[3]} rsrq=${p[4]} rsrp=${p[5]}'
-				continue
-			}
-		} else if l.starts_with('+ECACOMB:') {
-			body := l.all_after('+ECACOMB:').replace('"', '').trim_space()
-			combos := body.split(';')
-			if combos.len > 1 {
-				for idx, cb in combos {
-					if cb.len > 0 {
-						out << '  CA#${idx + 1:<2}     : ${cb}'
-					}
-				}
-				continue
-			}
-		} else if l.starts_with('+EGMC:') {
-			body := l.all_after('+EGMC:').replace('"', '').trim_space()
-			p := body.split(',')
-			if p.len >= 5 && (p[0] == 'rx_path' || p[0] == 'nr_rx_path') {
-				out << '  ${p[0]:<10}: force=${p[1]} 2Rx=${p[3]} 4Rx=${p[4]}'
-				continue
-			} else if p.len >= 7 && p[0] == 'rx_mimo_set' {
-				out << '  rx_mimo   : en=${p[1]} 4x4=${p[2]} cca4x4=${p[3]} ras4x2=${p[4]} cca4x2=${p[5]} ras2x1=${p[6]}'
-				continue
-			} else if p.len >= 2 {
-				out << '  ${p[0]:<10}: ' + p[1..].join(', ')
-				continue
-			}
-		} else if l.starts_with('+EPDN:') || l.starts_with('+EIF:') {
-			tag := l.all_before(':')
-			p := l.all_after(':').replace('"', '').trim_space().split(',')
-			if p.len >= 2 {
-				out << '  ${tag:<6}    : ' + p.join(' | ')
-				continue
-			}
-		} else if l.starts_with('+EIMSINFO:') {
-			p := l.all_after('+EIMSINFO:').replace('"', '').split(',')
-			if p.len >= 4 {
-				out << '  IMS Info  : state=${p[0]} cid=${p[1]} rat=${p[2]} ip=${p[3]}'
-				continue
-			}
-		}
-		out << '  ${l}'
+		out << format_at_line(l)
 	}
 	if out.len == 0 && cmd.len > 0 {
 		out << '  (no payload)'
@@ -969,26 +994,31 @@ fn format_at_lines(cmd string, raw []string) []string {
 	return out
 }
 
-fn (mut a App) run_cmd_batch(cmds []string, timeout_ms int) ([]string, bool) {
+fn (mut a App) exec_batch(cmds []string, timeout_ms int, stream_diag bool) ([]string, bool) {
 	mut out := []string{}
 	mut aborted := false
 	for c in cmds {
 		k := C.ms_stdin_read_key(1)
 		if k == key_esc || k == key_ctrl_c || k == `q` {
-			out << '! aborted by user'
+			out << '! aborted'
 			aborted = true
 			break
 		}
 		r := a.modem.send(c, timeout_ms, false)
-		st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
+		st := cmd_status(r.ok, r.timed_out)
 		out << '> ${c}  [${st} ${r.elapsed}ms]'
-		for fl in format_at_lines(c, r.lines) {
-			out << fl
+		out << format_at_lines(c, r.lines)
+		if stream_diag {
+			a.diag.lines = out.clone()
+			a.render()
 		}
 		if r.timed_out {
 			ping := a.modem.send('AT', 1000, false)
 			if ping.timed_out {
-				out << '! ATCI unresponsive after timeout; stopped batch to avoid modem hang'
+				out << '! atci hung'
+				if stream_diag {
+					a.diag.lines = out.clone()
+				}
 				aborted = true
 				break
 			}
@@ -999,11 +1029,9 @@ fn (mut a App) run_cmd_batch(cmds []string, timeout_ms int) ([]string, bool) {
 
 fn (mut a App) log_send(cmd string, timeout_ms int) {
 	r := a.modem.send(cmd, timeout_ms, false)
-	st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
+	st := cmd_status(r.ok, r.timed_out)
 	a.log_lines << '> ${cmd} -> ${st} (${r.elapsed}ms)'
-	for fl in format_at_lines(cmd, r.lines) {
-		a.log_lines << fl
-	}
+	a.log_lines << format_at_lines(cmd, r.lines)
 	a.status_msg = '${cmd} -> ${st}'
 }
 
@@ -1011,8 +1039,8 @@ fn (mut a App) update_size() {
 	mut c := 80
 	mut r := 24
 	C.ms_term_size(&c, &r)
-	a.cols = if c < 38 { 38 } else { c }
-	a.rows = if r < 15 { 15 } else { r }
+	a.cols = max_i(38, c)
+	a.rows = max_i(15, r)
 }
 
 fn (mut a App) flush_frame(mut sb strings.Builder) {
@@ -1055,6 +1083,61 @@ fn (mut a App) hr(mut sb strings.Builder) {
 	sb.write_string(' \x1b[2m' + rep(`-`, w) + '\x1b[0m\r\n')
 }
 
+fn (mut a App) draw_field(mut sb strings.Builder, txt string, active bool) {
+	if active {
+		sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
+	} else {
+		a.line(mut sb, txt)
+	}
+}
+
+fn (mut a App) draw_fields(mut sb strings.Builder, rows []string, active_idx int) {
+	for i, txt in rows {
+		a.draw_field(mut sb, txt, i == active_idx)
+	}
+}
+
+fn (mut a App) draw_tabs(mut sb strings.Builder, tabs []string, active int) {
+	mut tl := ' '
+	for i, t in tabs {
+		tl += if i == active { '\x1b[7m ${t} \x1b[0m ' } else { ' ${t}  ' }
+	}
+	sb.write_string(tl + '\r\n')
+}
+
+fn (mut a App) draw_scroll_lines(mut sb strings.Builder, lines []string, scroll int, top_used int) int {
+	vis := max_i(4, a.rows - top_used)
+	max_scr := max_i(0, lines.len - vis)
+	scr := clamp_i(scroll, 0, max_scr)
+	end := min_i(scr + vis, lines.len)
+	for i := scr; i < end; i++ {
+		a.line(mut sb, ' ${lines[i]}')
+	}
+	if lines.len > vis {
+		a.line(mut sb, ' \x1b[2m... ${scr + 1}-${end}/${lines.len}\x1b[0m')
+	}
+	return scr
+}
+
+fn (mut a App) draw_tail_log(mut sb strings.Builder, lines []string, top_used int, with_hr bool) {
+	if lines.len == 0 {
+		return
+	}
+	if with_hr {
+		a.hr(mut sb)
+	}
+	max_l := a.rows - top_used
+	start := if max_l > 0 && lines.len > max_l { lines.len - max_l } else { 0 }
+	for i := start; i < lines.len; i++ {
+		a.line(mut sb, ' ${lines[i]}')
+	}
+}
+
+fn (a App) scroll_max(total int, top_used int) int {
+	vis := max_i(4, a.rows - top_used)
+	return max_i(0, total - vis)
+}
+
 fn (mut a App) render_preflight(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'preflight', 'enter menu  tab port  r re-probe  q quit')
 	a.line(mut sb, ' \x1b[1mDevice support check\x1b[0m')
@@ -1089,6 +1172,16 @@ fn (mut a App) render_preflight(mut sb strings.Builder) {
 	}
 }
 
+fn (mut a App) handle_preflight_key(k int) {
+	match k {
+		key_enter, ` ` { a.view = .menu }
+		key_tab { a.switch_port() }
+		`r` { a.sup = a.modem.probe() }
+		`q`, key_esc { a.running = false }
+		else {}
+	}
+}
+
 fn (mut a App) render_menu(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, '', 'up/down move  enter open  tab port  q quit')
 	egmc := if a.sup.egmc_ok { 'yes' } else { 'no' }
@@ -1097,17 +1190,14 @@ fn (mut a App) render_menu(mut sb strings.Builder) {
 	sb.write_string(' \x1b[2mat:${alive}  egmc:${egmc}  5g:${g5}  dev:${a.sup.real_path}\x1b[0m\r\n')
 	a.hr(mut sb)
 
-	vis := if a.rows > 7 { a.rows - 6 } else { 4 }
+	vis := max_i(4, a.rows - 6)
 	if a.menu_idx < a.menu_scroll {
 		a.menu_scroll = a.menu_idx
 	} else if a.menu_idx >= a.menu_scroll + vis {
 		a.menu_scroll = a.menu_idx - vis + 1
 	}
-	max_scr := if menu_items.len > vis { menu_items.len - vis } else { 0 }
-	if a.menu_scroll > max_scr {
-		a.menu_scroll = max_scr
-	}
-	end := if a.menu_scroll + vis < menu_items.len { a.menu_scroll + vis } else { menu_items.len }
+	a.menu_scroll = clamp_i(a.menu_scroll, 0, max_i(0, menu_items.len - vis))
+	end := min_i(a.menu_scroll + vis, menu_items.len)
 
 	inner_w := if a.cols > 4 { a.cols - 4 } else { a.cols }
 	for i := a.menu_scroll; i < end; i++ {
@@ -1128,6 +1218,115 @@ fn (mut a App) render_menu(mut sb strings.Builder) {
 	}
 	if menu_items.len > vis {
 		a.line(mut sb, ' \x1b[2m... ${a.menu_idx + 1}/${menu_items.len}\x1b[0m')
+	}
+}
+
+fn (mut a App) open_menu_item() {
+	a.log_lines = []string{}
+	match a.menu_idx {
+		0 {
+			a.rf_paused = false
+			a.rf_has_mm = false
+			a.rf_hist = []int{}
+			a.view = .rf_live
+			a.sample_rf()
+		}
+		1 { a.run_diag_tab(0, false) }
+		2 {
+			a.view = .rf_scan
+			a.run_rf_scan(0)
+		}
+		3 {
+			a.cl_field = 0
+			a.view = .chlock
+			a.refresh_chlock()
+		}
+		4 {
+			a.net.field = 0
+			a.view = .net_ctrl
+			a.refresh_net_ctrl()
+		}
+		5 {
+			a.ant_field = 0
+			a.view = .antenna
+			a.refresh_antenna()
+		}
+		6 {
+			a.ftx.field = 0
+			a.view = .force_tx
+		}
+		7 {
+			a.b5_field = 0
+			a.view = .band_5g
+			a.refresh_band_5g()
+		}
+		8 {
+			a.egmc.field = 0
+			a.view = .egmc_ctrl
+		}
+		9 {
+			a.view = .ims_pdn
+			a.load_ims_pdn(0)
+		}
+		10 {
+			a.sbp.field = 0
+			a.view = .sbp_sim
+			a.load_sbp_sim(0)
+		}
+		11 {
+			a.pwr.field = 0
+			a.view = .pwr_misc
+			a.refresh_pwr_misc()
+		}
+		12 {
+			a.tpc.field = 0
+			a.view = .tpc_ctrl
+		}
+		13 {
+			a.iqs.field = 0
+			a.view = .iq_sniffer
+		}
+		14 { a.run_probe_view() }
+		15 { a.view = .mipi_cfg }
+		16 {
+			a.tuner.field = 0
+			a.view = .ant_tuner
+		}
+		17 {
+			a.gsm_field = 0
+			a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
+			a.view = .gsm_tx
+			a.poll_thermal()
+		}
+		18 {
+			a.tx_field = 0
+			a.view = .lte_tx
+			a.poll_thermal()
+		}
+		19 {
+			a.tx_field = 0
+			a.view = .nr_tx
+			a.poll_thermal()
+		}
+		20 { a.view = .digrf }
+		21 {
+			a.dhl.field = 0
+			a.view = .dhl_inject
+		}
+		22 { a.view = .console }
+		23 { a.view = .reset_confirm }
+		else {}
+	}
+}
+
+fn (mut a App) handle_menu_key(k int) {
+	match k {
+		key_up, `k` { a.menu_idx = wrap_idx(a.menu_idx, -1, menu_items.len) }
+		key_down, `j` { a.menu_idx = wrap_idx(a.menu_idx, 1, menu_items.len) }
+		key_tab { a.switch_port() }
+		key_enter { a.open_menu_item() }
+		`q`, key_esc { a.running = false }
+		else {}
 	}
 }
 
@@ -1162,17 +1361,12 @@ fn (mut a App) render_rf_live(mut sb strings.Builder) {
 	}
 
 	a.hr(mut sb)
-	plot_w := if a.cols > 14 {
-		w := a.cols - 10
-		if w > 36 { 36 } else { w }
-	} else {
-		12
-	}
+	plot_w := if a.cols > 14 { min_i(a.cols - 10, 36) } else { 12 }
 	levels := [-65, -85, -105, -125]
+	start := max_i(0, a.rf_hist.len - plot_w)
+	pad_left := plot_w - (a.rf_hist.len - start)
 	for lvl in levels {
 		mut row := strings.new_builder(plot_w)
-		start := if a.rf_hist.len > plot_w { a.rf_hist.len - plot_w } else { 0 }
-		pad_left := plot_w - (a.rf_hist.len - start)
 		for _ in 0 .. pad_left {
 			row.write_u8(`.`)
 		}
@@ -1185,10 +1379,9 @@ fn (mut a App) render_rf_live(mut sb strings.Builder) {
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[1mSurrounding channels (AT+ECELL)\x1b[0m')
 	if !a.rf_snap.ecell_ok {
-		a.line(mut sb, ' \x1b[2mECELL not reported by this baseband\x1b[0m')
+		a.line(mut sb, ' \x1b[2mECELL unavailable\x1b[0m')
 	} else if a.rf_snap.cells.len > 0 {
-		max_cells := a.rows - 16
-		limit := if max_cells > 0 { max_cells } else { 2 }
+		limit := max_i(2, a.rows - 16)
 		for i, c in a.rf_snap.cells {
 			if i >= limit {
 				break
@@ -1207,21 +1400,25 @@ fn (mut a App) render_rf_live(mut sb strings.Builder) {
 	}
 }
 
-fn (mut a App) run_diag_tab(tab int, force bool) {
-	a.diag.tab = tab
-	a.diag.scroll = 0
-	a.view = .diag
-	if !force && a.diag.loaded[tab] {
-		a.diag.lines = a.diag.cache[tab].clone()
-		return
+fn (mut a App) handle_rf_live_key(k int) {
+	match k {
+		` ` { a.rf_paused = !a.rf_paused }
+		key_tab {
+			a.switch_port()
+			a.rf_hist = []int{}
+			a.rf_has_mm = false
+			a.sample_rf()
+		}
+		`r` { a.sample_rf() }
+		key_esc, `q` { a.view = .menu }
+		else {}
 	}
-	a.diag.lines = ['polling ${diag_tabs[tab]} (esc to abort)...']
-	a.render()
+}
 
-	mut cmds := []string{}
-	match tab {
+fn diag_cmds_for_tab(tab int) []string {
+	return match tab {
 		0 {
-			cmds = [
+			[
 				'AT+EMDVER?',
 				'AT+ERAT?',
 				'AT+EPSCONFIG?',
@@ -1243,7 +1440,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		1 {
-			cmds = [
+			[
 				'AT+EGMC=0,"query_rf_cal_chksum"',
 				'AT+EGMC=0,"query_rf_cal_status"',
 				'AT+EGMC=0,"rx_path"',
@@ -1260,7 +1457,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		2 {
-			cmds = [
+			[
 				'AT+EREG?',
 				'AT+EGREG?',
 				'AT+ECEREG?',
@@ -1279,7 +1476,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		3 {
-			cmds = [
+			[
 				'AT+EIMSINFO?',
 				'AT+EIMSESS?',
 				'AT+EIMSVCAP?',
@@ -1298,7 +1495,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		4 {
-			cmds = [
+			[
 				'AT+ESIMS?',
 				'AT+ESIMINFO?',
 				'AT+ESIMAPP?',
@@ -1320,7 +1517,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		5 {
-			cmds = [
+			[
 				'AT+ELCE?',
 				'AT+EXLCE?',
 				'AT+EUEDRX?',
@@ -1337,7 +1534,7 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		else {
-			cmds = [
+			[
 				'AT+ERAT=?',
 				'AT+ERFTX=?',
 				'AT+ERFSCAN=?',
@@ -1359,34 +1556,19 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 	}
+}
 
-	mut out := []string{}
-	mut aborted := false
-	for c in cmds {
-		k := C.ms_stdin_read_key(1)
-		if k == key_esc || k == key_ctrl_c || k == `q` {
-			out << '! aborted by user'
-			aborted = true
-			break
-		}
-		r := a.modem.send(c, 1500, false)
-		st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
-		out << '> ${c}  [${st} ${r.elapsed}ms]'
-		for fl in format_at_lines(c, r.lines) {
-			out << fl
-		}
-		a.diag.lines = out.clone()
-		a.render()
-		if r.timed_out {
-			ping := a.modem.send('AT', 1000, false)
-			if ping.timed_out {
-				out << '! ATCI unresponsive; stopped to protect modem'
-				a.diag.lines = out.clone()
-				aborted = true
-				break
-			}
-		}
+fn (mut a App) run_diag_tab(tab int, force bool) {
+	a.diag.tab = tab
+	a.diag.scroll = 0
+	a.view = .diag
+	if !force && a.diag.loaded[tab] {
+		a.diag.lines = a.diag.cache[tab].clone()
+		return
 	}
+	a.diag.lines = ['polling ${diag_tabs[tab]}...']
+	a.render()
+	out, aborted := a.exec_batch(diag_cmds_for_tab(tab), 1500, true)
 	a.diag.lines = out
 	if !aborted {
 		a.diag.cache[tab] = out.clone()
@@ -1396,67 +1578,35 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 
 fn (mut a App) render_diag(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'extended diag', 'tab/lr switch  up/down scroll  r refresh  w save  esc menu')
-	mut tab_line := ' '
-	for t, name in diag_tabs {
-		if t == a.diag.tab {
-			tab_line += '\x1b[7m${name}\x1b[0m '
-		} else {
-			tab_line += '${name} '
-		}
-	}
-	sb.write_string(clip(tab_line, a.cols) + '\r\n')
+	a.draw_tabs(mut sb, diag_tabs, a.diag.tab)
 	a.hr(mut sb)
-
-	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
-	max_scr := if a.diag.lines.len > vis { a.diag.lines.len - vis } else { 0 }
-	if a.diag.scroll > max_scr {
-		a.diag.scroll = max_scr
-	}
-	end := if a.diag.scroll + vis < a.diag.lines.len {
-		a.diag.scroll + vis
-	} else {
-		a.diag.lines.len
-	}
-	for i := a.diag.scroll; i < end; i++ {
-		a.line(mut sb, ' ${a.diag.lines[i]}')
-	}
-	if a.diag.lines.len > vis {
-		a.line(mut sb, ' \x1b[2m... lines ${a.diag.scroll + 1}-${end}/${a.diag.lines.len}\x1b[0m')
-	}
+	a.diag.scroll = a.draw_scroll_lines(mut sb, a.diag.lines, a.diag.scroll, 7)
 }
 
 fn (mut a App) handle_diag_key(k int) {
-	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
-	max_scr := if a.diag.lines.len > vis { a.diag.lines.len - vis } else { 0 }
+	max_scr := a.scroll_max(a.diag.lines.len, 7)
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_tab, key_right, `l` {
-			next := (a.diag.tab + 1) % diag_tabs.len
-			a.run_diag_tab(next, false)
-		}
-		key_left, `h` {
-			prev := if a.diag.tab > 0 { a.diag.tab - 1 } else { diag_tabs.len - 1 }
-			a.run_diag_tab(prev, false)
-		}
-		key_up, `k` {
-			if a.diag.scroll > 0 {
-				a.diag.scroll--
-			}
-		}
-		key_down, `j` {
-			if a.diag.scroll < max_scr {
-				a.diag.scroll++
-			}
-		}
-		`r` {
-			a.run_diag_tab(a.diag.tab, true)
-		}
-		`w`, `W` {
-			a.export_lines('diag_t${a.diag.tab}', a.diag.lines)
-		}
+		key_esc, `q` { a.view = .menu }
+		key_tab, key_right, `l` { a.run_diag_tab(wrap_idx(a.diag.tab, 1, diag_tabs.len), false) }
+		key_left, `h` { a.run_diag_tab(wrap_idx(a.diag.tab, -1, diag_tabs.len), false) }
+		key_up, `k` { a.diag.scroll = max_i(0, a.diag.scroll - 1) }
+		key_down, `j` { a.diag.scroll = min_i(max_scr, a.diag.scroll + 1) }
+		`r` { a.run_diag_tab(a.diag.tab, true) }
+		`w`, `W` { a.export_lines('diag_t${a.diag.tab}', a.diag.lines) }
 		else {}
+	}
+}
+
+fn (a App) rf_scan_cmds(mode int) []string {
+	return match mode {
+		0 { ['AT+ECELL', 'AT+ENBR?', 'AT+ECELLINFO?', 'AT+EEUTRACELLS?', 'AT+EBCELL?'] }
+		1 { ['AT+ECAINFO?', 'AT+ELTEBWINFO?', 'AT+ESCELLINFO?', 'AT+ECACOMB?', 'AT+ENRCABAND?'] }
+		2 {
+			rat_code := chlock_rats[a.rfs.rat_i][1]
+			b := if a.rfs.band.len > 0 { a.rfs.band } else { '3' }
+			['AT+ERFSCAN=?', 'AT+ERFSCAN=${rat_code},${b}', 'AT+ERFPD?']
+		}
+		else { ['AT+ERXRSSI?', 'AT+ETXPWR?', 'AT+ECSQ', 'AT+EGMC=0,"NrRssi"'] }
 	}
 }
 
@@ -1465,25 +1615,7 @@ fn (mut a App) run_rf_scan(mode int) {
 	a.rfs.scroll = 0
 	a.rfs.lines = ['running ${rf_scan_modes[mode]}...']
 	a.render()
-
-	mut cmds := []string{}
-	match mode {
-		0 {
-			cmds = ['AT+ECELL', 'AT+ENBR?', 'AT+ECELLINFO?', 'AT+EEUTRACELLS?', 'AT+EBCELL?']
-		}
-		1 {
-			cmds = ['AT+ECAINFO?', 'AT+ELTEBWINFO?', 'AT+ESCELLINFO?', 'AT+ECACOMB?', 'AT+ENRCABAND?']
-		}
-		2 {
-			rat_code := chlock_rats[a.rfs.rat_i][1]
-			b := if a.rfs.band.len > 0 { a.rfs.band } else { '3' }
-			cmds = ['AT+ERFSCAN=?', 'AT+ERFSCAN=${rat_code},${b}', 'AT+ERFPD?']
-		}
-		else {
-			cmds = ['AT+ERXRSSI?', 'AT+ETXPWR?', 'AT+ECSQ', 'AT+EGMC=0,"NrRssi"']
-		}
-	}
-	out, _ := a.run_cmd_batch(cmds, 2000)
+	out, _ := a.exec_batch(a.rf_scan_cmds(mode), 2000, false)
 	a.rfs.lines = out
 }
 
@@ -1495,62 +1627,28 @@ fn (mut a App) render_rf_scan(mut sb strings.Builder) {
 	}
 	a.hr(mut sb)
 	top_used := if a.rfs.mode_i == 2 { 9 } else { 8 }
-	vis := if a.rows > top_used { a.rows - top_used } else { 4 }
-	max_scr := if a.rfs.lines.len > vis { a.rfs.lines.len - vis } else { 0 }
-	if a.rfs.scroll > max_scr {
-		a.rfs.scroll = max_scr
-	}
-	end := if a.rfs.scroll + vis < a.rfs.lines.len { a.rfs.scroll + vis } else { a.rfs.lines.len }
-	for i := a.rfs.scroll; i < end; i++ {
-		a.line(mut sb, ' ${a.rfs.lines[i]}')
-	}
+	a.rfs.scroll = a.draw_scroll_lines(mut sb, a.rfs.lines, a.rfs.scroll, top_used)
 }
 
 fn (mut a App) handle_rf_scan_key(k int) {
 	top_used := if a.rfs.mode_i == 2 { 9 } else { 8 }
-	vis := if a.rows > top_used { a.rows - top_used } else { 4 }
-	max_scr := if a.rfs.lines.len > vis { a.rfs.lines.len - vis } else { 0 }
+	max_scr := a.scroll_max(a.rfs.lines.len, top_used)
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_left, `h` {
-			next := if a.rfs.mode_i > 0 { a.rfs.mode_i - 1 } else { rf_scan_modes.len - 1 }
-			a.run_rf_scan(next)
-		}
-		key_right, `l`, key_tab {
-			next := (a.rfs.mode_i + 1) % rf_scan_modes.len
-			a.run_rf_scan(next)
-		}
-		key_up, `k` {
-			if a.rfs.scroll > 0 {
-				a.rfs.scroll--
-			}
-		}
-		key_down, `j` {
-			if a.rfs.scroll < max_scr {
-				a.rfs.scroll++
-			}
-		}
+		key_esc, `q` { a.view = .menu }
+		key_left, `h` { a.run_rf_scan(wrap_idx(a.rfs.mode_i, -1, rf_scan_modes.len)) }
+		key_right, `l`, key_tab { a.run_rf_scan(wrap_idx(a.rfs.mode_i, 1, rf_scan_modes.len)) }
+		key_up, `k` { a.rfs.scroll = max_i(0, a.rfs.scroll - 1) }
+		key_down, `j` { a.rfs.scroll = min_i(max_scr, a.rfs.scroll + 1) }
 		` ` {
 			if a.rfs.mode_i == 2 {
-				a.rfs.rat_i = (a.rfs.rat_i + 1) % chlock_rats.len
+				a.rfs.rat_i = wrap_idx(a.rfs.rat_i, 1, chlock_rats.len)
 			}
 		}
-		key_backspace {
-			if a.rfs.mode_i == 2 && a.rfs.band.len > 0 {
-				a.rfs.band = a.rfs.band[..a.rfs.band.len - 1]
-			}
-		}
-		`r`, key_enter {
-			a.run_rf_scan(a.rfs.mode_i)
-		}
-		`w`, `W` {
-			a.export_lines('rf_scan', a.rfs.lines)
-		}
+		`r`, key_enter { a.run_rf_scan(a.rfs.mode_i) }
+		`w`, `W` { a.export_lines('rf_scan', a.rfs.lines) }
 		else {
-			if a.rfs.mode_i == 2 && k >= `0` && k <= `9` && a.rfs.band.len < 4 {
-				a.rfs.band += u8(k).ascii_str()
+			if a.rfs.mode_i == 2 && (k == key_backspace || (k >= `0` && k <= `9`)) {
+				a.rfs.band = edit_text(a.rfs.band, k, 4, true)
 			} else if k >= `1` && k <= `4` {
 				a.run_rf_scan(k - int(`1`))
 			}
@@ -1560,12 +1658,9 @@ fn (mut a App) handle_rf_scan_key(k int) {
 
 fn (mut a App) refresh_net_ctrl() {
 	a.net.info = []string{}
-	cmds := ['AT+ERAT?', 'AT+EEMODE?', 'AT+EGTYPE?', 'AT+EFD?', 'AT+ECAMP?', 'AT+EDRAT?']
-	for c in cmds {
+	for c in ['AT+ERAT?', 'AT+EEMODE?', 'AT+EGTYPE?', 'AT+EFD?', 'AT+ECAMP?', 'AT+EDRAT?'] {
 		r := a.modem.send(c, 1000, false)
-		for l in r.lines {
-			a.net.info << l
-		}
+		a.net.info << r.lines
 	}
 }
 
@@ -1582,7 +1677,7 @@ fn (a App) net_ctrl_cmd() string {
 
 fn (mut a App) render_net_ctrl(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'rat & mode ctrl', 'up/down field  lr value  y/enter apply  r refresh  esc menu')
-	rows_txt := [
+	rows := [
 		' RAT mode (ERAT)     : < ${erat_modes[a.net.rat_i][0]} (${erat_modes[a.net.rat_i][1]}) >',
 		' UE op mode (EEMODE) : < ${a.net.eemode} >  (0..4)',
 		' GPRS attach(EGTYPE) : < ${a.net.egtype} >  (0..4)',
@@ -1590,18 +1685,11 @@ fn (mut a App) render_net_ctrl(mut sb strings.Builder) {
 		' Camp control(ECAMP) : < ${a.net.ecamp} >  (0/1)',
 		' Dual RAT (EDRAT)    : < ${a.net.edrat} >  (0/1)',
 	]
-	for i, txt in rows_txt {
-		if i == a.net.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.net.field)
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.net_ctrl_cmd()}\x1b[0m')
 	a.hr(mut sb)
-	max_l := a.rows - 14
-	limit := if max_l > 0 { max_l } else { 3 }
+	limit := max_i(3, a.rows - 14)
 	for i, l in a.net.info {
 		if i >= limit {
 			break
@@ -1612,31 +1700,16 @@ fn (mut a App) render_net_ctrl(mut sb strings.Builder) {
 
 fn (mut a App) handle_net_ctrl_key(k int) {
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_up, `k` {
-			a.net.field = if a.net.field > 0 { a.net.field - 1 } else { 5 }
-		}
-		key_down, `j` {
-			a.net.field = (a.net.field + 1) % 6
-		}
-		key_left, `h` {
+		key_esc, `q` { a.view = .menu }
+		key_up, `k` { a.net.field = wrap_idx(a.net.field, -1, 6) }
+		key_down, `j` { a.net.field = wrap_idx(a.net.field, 1, 6) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
 			match a.net.field {
-				0 { a.net.rat_i = if a.net.rat_i > 0 { a.net.rat_i - 1 } else { erat_modes.len - 1 } }
-				1 { a.net.eemode = if a.net.eemode > 0 { a.net.eemode - 1 } else { 4 } }
-				2 { a.net.egtype = if a.net.egtype > 0 { a.net.egtype - 1 } else { 4 } }
-				3 { a.net.efd = if a.net.efd > 0 { a.net.efd - 1 } else { 3 } }
-				4 { a.net.ecamp = 1 - a.net.ecamp }
-				else { a.net.edrat = 1 - a.net.edrat }
-			}
-		}
-		key_right, `l` {
-			match a.net.field {
-				0 { a.net.rat_i = (a.net.rat_i + 1) % erat_modes.len }
-				1 { a.net.eemode = (a.net.eemode + 1) % 5 }
-				2 { a.net.egtype = (a.net.egtype + 1) % 5 }
-				3 { a.net.efd = (a.net.efd + 1) % 4 }
+				0 { a.net.rat_i = wrap_idx(a.net.rat_i, d, erat_modes.len) }
+				1 { a.net.eemode = wrap_idx(a.net.eemode, d, 5) }
+				2 { a.net.egtype = wrap_idx(a.net.egtype, d, 5) }
+				3 { a.net.efd = wrap_idx(a.net.efd, d, 4) }
 				4 { a.net.ecamp = 1 - a.net.ecamp }
 				else { a.net.edrat = 1 - a.net.edrat }
 			}
@@ -1647,9 +1720,7 @@ fn (mut a App) handle_net_ctrl_key(k int) {
 			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 			a.refresh_net_ctrl()
 		}
-		`r` {
-			a.refresh_net_ctrl()
-		}
+		`r` { a.refresh_net_ctrl() }
 		else {}
 	}
 }
@@ -1659,64 +1730,38 @@ fn (a App) egmc_active_key() string {
 }
 
 fn (mut a App) render_egmc_ctrl(mut sb strings.Builder) {
-	a.draw_chrome(mut sb, 'egmc explorer', 'up/down field  lr key  enter query  F-set: ]  w save  esc menu')
+	a.draw_chrome(mut sb, 'egmc explorer', 'up/down field  lr key  enter query  ] set  w save  esc menu')
 	a.line(mut sb, ' \x1b[1mAT+EGMC Feature Explorer\x1b[0m (${a.egmc.key_i + 1}/${egmc_keys.len})')
 	a.hr(mut sb)
-	rows_txt := [
+	rows := [
 		' key preset : < ${egmc_keys[a.egmc.key_i]} >',
 		' custom key : ${a.egmc.custom}_  (blank=preset)',
 		' set args   : ${a.egmc.args}_',
 	]
-	for i, txt in rows_txt {
-		if i == a.egmc.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.egmc.field)
 	kname := a.egmc_active_key()
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2m[enter] AT+EGMC=0,"${kname}"   []] AT+EGMC=1,"${kname}",${a.egmc.args}\x1b[0m')
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 13
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_tail_log(mut sb, a.log_lines, 13, true)
 }
 
 fn (mut a App) handle_egmc_ctrl_key(k int) {
 	match k {
 		key_esc {
 			a.view = .menu
+			return
 		}
 		key_up {
-			a.egmc.field = if a.egmc.field > 0 { a.egmc.field - 1 } else { 2 }
+			a.egmc.field = wrap_idx(a.egmc.field, -1, 3)
+			return
 		}
 		key_down {
-			a.egmc.field = (a.egmc.field + 1) % 3
-		}
-		key_left {
-			if a.egmc.field == 0 {
-				a.egmc.key_i = if a.egmc.key_i > 0 { a.egmc.key_i - 1 } else { egmc_keys.len - 1 }
-			}
-		}
-		key_right {
-			if a.egmc.field == 0 {
-				a.egmc.key_i = (a.egmc.key_i + 1) % egmc_keys.len
-			}
-		}
-		key_backspace {
-			if a.egmc.field == 1 && a.egmc.custom.len > 0 {
-				a.egmc.custom = a.egmc.custom[..a.egmc.custom.len - 1]
-			} else if a.egmc.field == 2 && a.egmc.args.len > 0 {
-				a.egmc.args = a.egmc.args[..a.egmc.args.len - 1]
-			}
+			a.egmc.field = wrap_idx(a.egmc.field, 1, 3)
+			return
 		}
 		key_enter {
 			a.log_send('AT+EGMC=0,"${a.egmc_active_key()}"', 1500)
+			return
 		}
 		`]` {
 			kname := a.egmc_active_key()
@@ -1726,28 +1771,24 @@ fn (mut a App) handle_egmc_ctrl_key(k int) {
 				'AT+EGMC=1,"${kname}"'
 			}
 			a.log_send(cmd, 2000)
+			return
 		}
-		`w`, `W` {
-			if a.egmc.field == 0 {
-				a.export_lines('egmc', a.log_lines)
-			} else if a.egmc.field == 1 && a.egmc.custom.len < 48 {
-				a.egmc.custom += u8(k).ascii_str()
-			}
-		}
-		`q` {
-			if a.egmc.field == 0 {
-				a.view = .menu
-			} else if a.egmc.field == 1 && a.egmc.custom.len < 48 {
-				a.egmc.custom += 'q'
-			}
-		}
-		else {
-			if a.egmc.field == 1 && k >= 32 && k <= 126 && a.egmc.custom.len < 48 {
-				a.egmc.custom += u8(k).ascii_str()
-			} else if a.egmc.field == 2 && k >= 32 && k <= 126 && a.egmc.args.len < 36 {
-				a.egmc.args += u8(k).ascii_str()
-			}
-		}
+		else {}
+	}
+	if a.egmc.field == 1 {
+		a.egmc.custom = edit_text(a.egmc.custom, k, 48, false)
+		return
+	}
+	if a.egmc.field == 2 {
+		a.egmc.args = edit_text(a.egmc.args, k, 36, false)
+		return
+	}
+	match k {
+		key_left { a.egmc.key_i = wrap_idx(a.egmc.key_i, -1, egmc_keys.len) }
+		key_right { a.egmc.key_i = wrap_idx(a.egmc.key_i, 1, egmc_keys.len) }
+		`w`, `W` { a.export_lines('egmc', a.log_lines) }
+		`q` { a.view = .menu }
+		else {}
 	}
 }
 
@@ -1756,10 +1797,9 @@ fn (mut a App) load_ims_pdn(tab int) {
 	a.ims.scroll = 0
 	a.ims.lines = ['loading...']
 	a.render()
-	mut cmds := []string{}
-	match tab {
+	cmds := match tab {
 		0 {
-			cmds = [
+			[
 				'AT+EIMSINFO?',
 				'AT+EIMSESS?',
 				'AT+EIMSVCAP?',
@@ -1772,18 +1812,10 @@ fn (mut a App) load_ims_pdn(tab int) {
 				'AT+EWIFIMAC?',
 			]
 		}
-		1 {
-			cmds = [
-				'AT+EPDN?',
-				'AT+EGDCONT?',
-				'AT+EIF?',
-			]
-		}
-		else {
-			cmds = ['AT+EIMSVOLTE?', 'AT+EIMSPS?', 'AT+EHVOLTE?', 'AT+EIMSROAM?']
-		}
+		1 { ['AT+EPDN?', 'AT+EGDCONT?', 'AT+EIF?'] }
+		else { ['AT+EIMSVOLTE?', 'AT+EIMSPS?', 'AT+EHVOLTE?', 'AT+EIMSROAM?'] }
 	}
-	out, _ := a.run_cmd_batch(cmds, 1500)
+	out, _ := a.exec_batch(cmds, 1500, false)
 	a.ims.lines = out
 }
 
@@ -1798,90 +1830,54 @@ fn (a App) ims_toggle_cmd() string {
 
 fn (mut a App) render_ims_pdn(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'ims / pdn', 'tab/lr switch  up/down scroll/field  r refresh  w save  esc menu')
-	tabs := ['IMS/VoLTE', 'PDN/APN/URSP', 'IMS Toggles']
-	mut tl := ' '
-	for i, t in tabs {
-		tl += if i == a.ims.tab { '\x1b[7m ${t} \x1b[0m ' } else { ' ${t}  ' }
-	}
-	sb.write_string(tl + '\r\n')
+	a.draw_tabs(mut sb, ims_tabs, a.ims.tab)
 	a.hr(mut sb)
-
 	if a.ims.tab == 2 {
-		rows_txt := [
+		rows := [
 			' VoLTE (EIMSVOLTE) : < ${a.ims.volte} >',
 			' IMS PS (EIMSPS)   : < ${a.ims.ims_ps} >',
 			' hVoLTE (EHVOLTE)  : < ${a.ims.hvolte} >  (0..4)',
 			' IMS Roam          : < ${a.ims.roam} >',
 		]
-		for i, txt in rows_txt {
-			if i == a.ims.field {
-				sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-			} else {
-				a.line(mut sb, txt)
-			}
-		}
+		a.draw_fields(mut sb, rows, a.ims.field)
 		a.hr(mut sb)
-		a.line(mut sb, ' \x1b[2m[enter] ${a.ims_toggle_cmd()}   (space toggles value)\x1b[0m')
+		a.line(mut sb, ' \x1b[2m[enter] ${a.ims_toggle_cmd()}   (space toggles)\x1b[0m')
 		return
 	}
-
-	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
-	max_scr := if a.ims.lines.len > vis { a.ims.lines.len - vis } else { 0 }
-	if a.ims.scroll > max_scr {
-		a.ims.scroll = max_scr
-	}
-	end := if a.ims.scroll + vis < a.ims.lines.len { a.ims.scroll + vis } else { a.ims.lines.len }
-	for i := a.ims.scroll; i < end; i++ {
-		a.line(mut sb, ' ${a.ims.lines[i]}')
-	}
+	a.ims.scroll = a.draw_scroll_lines(mut sb, a.ims.lines, a.ims.scroll, 7)
 }
 
 fn (mut a App) handle_ims_pdn_key(k int) {
-	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
-	max_scr := if a.ims.lines.len > vis { a.ims.lines.len - vis } else { 0 }
+	max_scr := a.scroll_max(a.ims.lines.len, 7)
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_tab {
-			a.load_ims_pdn((a.ims.tab + 1) % 3)
-		}
-		key_left, `h` {
+		key_esc, `q` { a.view = .menu }
+		key_tab { a.load_ims_pdn(wrap_idx(a.ims.tab, 1, 3)) }
+		key_left, `h`, key_right, `l`, ` ` {
+			is_prev := k == key_left || k == `h`
 			if a.ims.tab == 2 {
+				d := if is_prev { -1 } else { 1 }
 				match a.ims.field {
 					0 { a.ims.volte = 1 - a.ims.volte }
 					1 { a.ims.ims_ps = 1 - a.ims.ims_ps }
-					2 { a.ims.hvolte = if a.ims.hvolte > 0 { a.ims.hvolte - 1 } else { 4 } }
+					2 { a.ims.hvolte = wrap_idx(a.ims.hvolte, d, 5) }
 					else { a.ims.roam = 1 - a.ims.roam }
 				}
-			} else {
-				a.load_ims_pdn(if a.ims.tab > 0 { a.ims.tab - 1 } else { 2 })
-			}
-		}
-		key_right, `l`, ` ` {
-			if a.ims.tab == 2 {
-				match a.ims.field {
-					0 { a.ims.volte = 1 - a.ims.volte }
-					1 { a.ims.ims_ps = 1 - a.ims.ims_ps }
-					2 { a.ims.hvolte = (a.ims.hvolte + 1) % 5 }
-					else { a.ims.roam = 1 - a.ims.roam }
-				}
-			} else if k == key_right || k == `l` {
-				a.load_ims_pdn((a.ims.tab + 1) % 3)
+			} else if k != ` ` {
+				a.load_ims_pdn(wrap_idx(a.ims.tab, if is_prev { -1 } else { 1 }, 3))
 			}
 		}
 		key_up, `k` {
 			if a.ims.tab == 2 {
-				a.ims.field = if a.ims.field > 0 { a.ims.field - 1 } else { 3 }
-			} else if a.ims.scroll > 0 {
-				a.ims.scroll--
+				a.ims.field = wrap_idx(a.ims.field, -1, 4)
+			} else {
+				a.ims.scroll = max_i(0, a.ims.scroll - 1)
 			}
 		}
 		key_down, `j` {
 			if a.ims.tab == 2 {
-				a.ims.field = (a.ims.field + 1) % 4
-			} else if a.ims.scroll < max_scr {
-				a.ims.scroll++
+				a.ims.field = wrap_idx(a.ims.field, 1, 4)
+			} else {
+				a.ims.scroll = min_i(max_scr, a.ims.scroll + 1)
 			}
 		}
 		key_enter, `y` {
@@ -1891,12 +1887,8 @@ fn (mut a App) handle_ims_pdn_key(k int) {
 				a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 			}
 		}
-		`r` {
-			a.load_ims_pdn(a.ims.tab)
-		}
-		`w`, `W` {
-			a.export_lines('ims_pdn', a.ims.lines)
-		}
+		`r` { a.load_ims_pdn(a.ims.tab) }
+		`w`, `W` { a.export_lines('ims_pdn', a.ims.lines) }
 		else {}
 	}
 }
@@ -1911,11 +1903,20 @@ fn (mut a App) load_sbp_sim(tab int) {
 	a.sbp.lines = ['loading...']
 	a.render()
 	cmds := if tab == 1 {
-		['AT+ESIMS?', 'AT+ESIMINFO?', 'AT+ESIMAPP?', 'AT+ESIMEXIST?', 'AT+EUSIM?', 'AT+EPINC?', 'AT+ETESTSIM?', 'AT+EVSIM?']
+		[
+			'AT+ESIMS?',
+			'AT+ESIMINFO?',
+			'AT+ESIMAPP?',
+			'AT+ESIMEXIST?',
+			'AT+EUSIM?',
+			'AT+EPINC?',
+			'AT+ETESTSIM?',
+			'AT+EVSIM?',
+		]
 	} else {
 		['AT+ESMLCK?', 'AT+ECELCK?', 'AT+EDSBP?', 'AT+ESBPID?']
 	}
-	out, _ := a.run_cmd_batch(cmds, 1500)
+	out, _ := a.exec_batch(cmds, 1500, false)
 	a.sbp.lines = out
 }
 
@@ -1925,48 +1926,23 @@ fn (a App) sbp_active_key() string {
 
 fn (mut a App) render_sbp_sim(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'sbp & sim lock', 'tab switch  up/down move  enter query  ] set SBP  w save  esc menu')
-	tabs := ['SBP/Cfg', 'SIM/App', 'SIM-Lock']
-	mut tl := ' '
-	for i, t in tabs {
-		tl += if i == a.sbp.tab { '\x1b[7m ${t} \x1b[0m ' } else { ' ${t}  ' }
-	}
-	sb.write_string(tl + '\r\n')
+	a.draw_tabs(mut sb, sbp_tabs, a.sbp.tab)
 	a.hr(mut sb)
-
 	if a.sbp.tab == 0 {
-		rows_txt := [
+		rows := [
 			' key preset : < ${sbp_cfg_keys[a.sbp.key_i]} >',
 			' custom key : ${a.sbp.custom}_',
 			' set value  : ${a.sbp.val_str}_',
 		]
-		for i, txt in rows_txt {
-			if i == a.sbp.field {
-				sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-			} else {
-				a.line(mut sb, txt)
-			}
-		}
+		a.draw_fields(mut sb, rows, a.sbp.field)
 		kname := a.sbp_active_key()
 		a.hr(mut sb)
 		a.line(mut sb, ' \x1b[2m[enter] query ESBP/ECFGGET/EPVSGET   []] AT+ESBP=5,"${kname}",${a.sbp.val_str}\x1b[0m')
 		a.hr(mut sb)
-		max_l := a.rows - 13
-		start := if max_l > 0 && a.sbp.lines.len > max_l { a.sbp.lines.len - max_l } else { 0 }
-		for i := start; i < a.sbp.lines.len; i++ {
-			a.line(mut sb, ' ${a.sbp.lines[i]}')
-		}
+		a.draw_tail_log(mut sb, a.sbp.lines, 13, false)
 		return
 	}
-
-	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
-	max_scr := if a.sbp.lines.len > vis { a.sbp.lines.len - vis } else { 0 }
-	if a.sbp.scroll > max_scr {
-		a.sbp.scroll = max_scr
-	}
-	end := if a.sbp.scroll + vis < a.sbp.lines.len { a.sbp.scroll + vis } else { a.sbp.lines.len }
-	for i := a.sbp.scroll; i < end; i++ {
-		a.line(mut sb, ' ${a.sbp.lines[i]}')
-	}
+	a.sbp.scroll = a.draw_scroll_lines(mut sb, a.sbp.lines, a.sbp.scroll, 7)
 }
 
 fn (mut a App) handle_sbp_sim_key(k int) {
@@ -1974,43 +1950,29 @@ fn (mut a App) handle_sbp_sim_key(k int) {
 		match k {
 			key_esc {
 				a.view = .menu
+				return
 			}
 			key_tab {
 				a.load_sbp_sim(1)
+				return
 			}
 			key_up {
-				a.sbp.field = if a.sbp.field > 0 { a.sbp.field - 1 } else { 2 }
+				a.sbp.field = wrap_idx(a.sbp.field, -1, 3)
+				return
 			}
 			key_down {
-				a.sbp.field = (a.sbp.field + 1) % 3
-			}
-			key_left {
-				if a.sbp.field == 0 {
-					a.sbp.key_i = if a.sbp.key_i > 0 { a.sbp.key_i - 1 } else { sbp_cfg_keys.len - 1 }
-				}
-			}
-			key_right {
-				if a.sbp.field == 0 {
-					a.sbp.key_i = (a.sbp.key_i + 1) % sbp_cfg_keys.len
-				}
-			}
-			key_backspace {
-				if a.sbp.field == 1 && a.sbp.custom.len > 0 {
-					a.sbp.custom = a.sbp.custom[..a.sbp.custom.len - 1]
-				} else if a.sbp.field == 2 && a.sbp.val_str.len > 0 {
-					a.sbp.val_str = a.sbp.val_str[..a.sbp.val_str.len - 1]
-				}
+				a.sbp.field = wrap_idx(a.sbp.field, 1, 3)
+				return
 			}
 			key_enter {
 				kname := a.sbp_active_key()
-				out, _ := a.run_cmd_batch([
+				out, _ := a.exec_batch([
 					'AT+ESBP=7,"${kname}"',
 					'AT+ECFGGET="${kname}"',
 					'AT+EPVSGET="${kname}"',
-				], 1200)
-				for l in out {
-					a.sbp.lines << l
-				}
+				], 1200, false)
+				a.sbp.lines << out
+				return
 			}
 			`]` {
 				kname := a.sbp_active_key()
@@ -2020,66 +1982,43 @@ fn (mut a App) handle_sbp_sim_key(k int) {
 				for l in r.lines {
 					a.sbp.lines << '  ${l}'
 				}
+				return
 			}
-			`w`, `W` {
-				if a.sbp.field == 0 {
-					a.export_lines('sbp_cfg', a.sbp.lines)
-				} else if a.sbp.field == 1 && a.sbp.custom.len < 48 {
-					a.sbp.custom += u8(k).ascii_str()
-				}
-			}
-			`q` {
-				if a.sbp.field == 0 {
-					a.view = .menu
-				} else if a.sbp.field == 1 && a.sbp.custom.len < 48 {
-					a.sbp.custom += 'q'
-				}
-			}
-			else {
-				if a.sbp.field == 1 && k >= 32 && k <= 126 && a.sbp.custom.len < 48 {
-					a.sbp.custom += u8(k).ascii_str()
-				} else if a.sbp.field == 2 && k >= 32 && k <= 126 && a.sbp.val_str.len < 24 {
-					a.sbp.val_str += u8(k).ascii_str()
-				}
-			}
+			else {}
+		}
+		if a.sbp.field == 1 {
+			a.sbp.custom = edit_text(a.sbp.custom, k, 48, false)
+			return
+		}
+		if a.sbp.field == 2 {
+			a.sbp.val_str = edit_text(a.sbp.val_str, k, 24, false)
+			return
+		}
+		match k {
+			key_left { a.sbp.key_i = wrap_idx(a.sbp.key_i, -1, sbp_cfg_keys.len) }
+			key_right { a.sbp.key_i = wrap_idx(a.sbp.key_i, 1, sbp_cfg_keys.len) }
+			`w`, `W` { a.export_lines('sbp_cfg', a.sbp.lines) }
+			`q` { a.view = .menu }
+			else {}
 		}
 		return
 	}
 
-	vis := if a.rows > 8 { a.rows - 7 } else { 4 }
-	max_scr := if a.sbp.lines.len > vis { a.sbp.lines.len - vis } else { 0 }
+	max_scr := a.scroll_max(a.sbp.lines.len, 7)
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_tab, key_right, `l` {
-			a.load_sbp_sim((a.sbp.tab + 1) % 3)
-		}
-		key_left, `h` {
-			a.load_sbp_sim(if a.sbp.tab > 0 { a.sbp.tab - 1 } else { 2 })
-		}
-		key_up, `k` {
-			if a.sbp.scroll > 0 {
-				a.sbp.scroll--
-			}
-		}
-		key_down, `j` {
-			if a.sbp.scroll < max_scr {
-				a.sbp.scroll++
-			}
-		}
-		`r` {
-			a.load_sbp_sim(a.sbp.tab)
-		}
-		`w`, `W` {
-			a.export_lines('sim_lock', a.sbp.lines)
-		}
+		key_esc, `q` { a.view = .menu }
+		key_tab, key_right, `l` { a.load_sbp_sim(wrap_idx(a.sbp.tab, 1, 3)) }
+		key_left, `h` { a.load_sbp_sim(wrap_idx(a.sbp.tab, -1, 3)) }
+		key_up, `k` { a.sbp.scroll = max_i(0, a.sbp.scroll - 1) }
+		key_down, `j` { a.sbp.scroll = min_i(max_scr, a.sbp.scroll + 1) }
+		`r` { a.load_sbp_sim(a.sbp.tab) }
+		`w`, `W` { a.export_lines('sim_lock', a.sbp.lines) }
 		else {}
 	}
 }
 
 fn (mut a App) refresh_pwr_misc() {
-	out, _ := a.run_cmd_batch([
+	out, _ := a.exec_batch([
 		'AT+ETHERMAL?',
 		'AT+ELCE?',
 		'AT+EXLCE?',
@@ -2089,76 +2028,36 @@ fn (mut a App) refresh_pwr_misc() {
 		'AT+ELATENCY?',
 		'AT+EPHYCONFIG?',
 		'AT+EDRBSTATE?',
-	], 1500)
+	], 1500, false)
 	a.pwr.lines = out
 }
 
 fn (mut a App) render_pwr_misc(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'power & l1 misc', 'up/down field  lr val  y apply  r refresh  w save  esc menu')
-	rows_txt := [
+	rows := [
 		' Fast Dormancy (EFD) : < ${a.pwr.fd_mode} >  (0..3)',
 		' eDRX NR (EUEDRX=7)  : ${a.pwr.edrx}_  (0..65535)',
 		' Modem Sleep (ESLP)  : < ${a.pwr.slp} >  (0/1)',
 	]
-	for i, txt in rows_txt {
-		if i == a.pwr.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.pwr.field)
 	a.hr(mut sb)
-	vis := if a.rows > 10 { a.rows - 9 } else { 4 }
-	max_scr := if a.pwr.lines.len > vis { a.pwr.lines.len - vis } else { 0 }
-	if a.pwr.scroll > max_scr {
-		a.pwr.scroll = max_scr
-	}
-	end := if a.pwr.scroll + vis < a.pwr.lines.len { a.pwr.scroll + vis } else { a.pwr.lines.len }
-	for i := a.pwr.scroll; i < end; i++ {
-		a.line(mut sb, ' ${a.pwr.lines[i]}')
-	}
+	a.pwr.scroll = a.draw_scroll_lines(mut sb, a.pwr.lines, a.pwr.scroll, 9)
 }
 
 fn (mut a App) handle_pwr_misc_key(k int) {
-	vis := if a.rows > 10 { a.rows - 9 } else { 4 }
-	max_scr := if a.pwr.lines.len > vis { a.pwr.lines.len - vis } else { 0 }
+	max_scr := a.scroll_max(a.pwr.lines.len, 9)
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_up {
-			a.pwr.field = if a.pwr.field > 0 { a.pwr.field - 1 } else { 2 }
-		}
-		key_down {
-			a.pwr.field = (a.pwr.field + 1) % 3
-		}
-		`k` {
-			if a.pwr.scroll > 0 {
-				a.pwr.scroll--
-			}
-		}
-		`j` {
-			if a.pwr.scroll < max_scr {
-				a.pwr.scroll++
-			}
-		}
-		key_left, `h` {
+		key_esc, `q` { a.view = .menu }
+		key_up { a.pwr.field = wrap_idx(a.pwr.field, -1, 3) }
+		key_down { a.pwr.field = wrap_idx(a.pwr.field, 1, 3) }
+		`k` { a.pwr.scroll = max_i(0, a.pwr.scroll - 1) }
+		`j` { a.pwr.scroll = min_i(max_scr, a.pwr.scroll + 1) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
 			if a.pwr.field == 0 {
-				a.pwr.fd_mode = if a.pwr.fd_mode > 0 { a.pwr.fd_mode - 1 } else { 3 }
+				a.pwr.fd_mode = wrap_idx(a.pwr.fd_mode, d, 4)
 			} else if a.pwr.field == 2 {
 				a.pwr.slp = 1 - a.pwr.slp
-			}
-		}
-		key_right, `l` {
-			if a.pwr.field == 0 {
-				a.pwr.fd_mode = (a.pwr.fd_mode + 1) % 4
-			} else if a.pwr.field == 2 {
-				a.pwr.slp = 1 - a.pwr.slp
-			}
-		}
-		key_backspace {
-			if a.pwr.field == 1 && a.pwr.edrx.len > 0 {
-				a.pwr.edrx = a.pwr.edrx[..a.pwr.edrx.len - 1]
 			}
 		}
 		`y`, `Y`, key_enter {
@@ -2171,15 +2070,11 @@ fn (mut a App) handle_pwr_misc_key(k int) {
 			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 			a.refresh_pwr_misc()
 		}
-		`r` {
-			a.refresh_pwr_misc()
-		}
-		`w`, `W` {
-			a.export_lines('pwr_misc', a.pwr.lines)
-		}
+		`r` { a.refresh_pwr_misc() }
+		`w`, `W` { a.export_lines('pwr_misc', a.pwr.lines) }
 		else {
-			if a.pwr.field == 1 && k >= `0` && k <= `9` && a.pwr.edrx.len < 6 {
-				a.pwr.edrx += u8(k).ascii_str()
+			if a.pwr.field == 1 {
+				a.pwr.edrx = edit_text(a.pwr.edrx, k, 6, true)
 			}
 		}
 	}
@@ -2189,7 +2084,7 @@ fn (mut a App) render_tpc_ctrl(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'tpc & power ctrl', 'up/down field  lr val  enter send  q/esc menu')
 	a.line(mut sb, ' \x1b[1mNR TPC / TX Power Control (dhl_inject & EMAXPWR)\x1b[0m')
 	a.hr(mut sb)
-	rows_txt := [
+	rows := [
 		' path index        : < ${a.tpc.path} >  (0..2)',
 		' PA gain idx       : < ${a.tpc.pa_idx} >  [enter -> NL1_TPC_FIXGAIN_PA_IDX_PATH_${a.tpc.path}]',
 		' RF gain idx       : < ${a.tpc.rf_idx} >  [enter -> NL1_TPC_FIXGAIN_RF_IDX_PATH_${a.tpc.path}]',
@@ -2200,49 +2095,22 @@ fn (mut a App) render_tpc_ctrl(mut sb strings.Builder) {
 		' Enable AMPR       : [enter -> NL1_TXPWR_ENABLE_AMPR]',
 		' Query Power/Max   : [enter -> ETXPWR / EMAXPWR / EPWM]',
 	]
-	for i, txt in rows_txt {
-		if i == a.tpc.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 15
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_fields(mut sb, rows, a.tpc.field)
+	a.draw_tail_log(mut sb, a.log_lines, 15, true)
 }
 
 fn (mut a App) handle_tpc_ctrl_key(k int) {
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_up, `k` {
-			a.tpc.field = if a.tpc.field > 0 { a.tpc.field - 1 } else { 8 }
-		}
-		key_down, `j` {
-			a.tpc.field = (a.tpc.field + 1) % 9
-		}
-		key_left, `h` {
+		key_esc, `q` { a.view = .menu }
+		key_up, `k` { a.tpc.field = wrap_idx(a.tpc.field, -1, 9) }
+		key_down, `j` { a.tpc.field = wrap_idx(a.tpc.field, 1, 9) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
 			match a.tpc.field {
-				0 { a.tpc.path = if a.tpc.path > 0 { a.tpc.path - 1 } else { 2 } }
-				1 { if a.tpc.pa_idx > 0 { a.tpc.pa_idx-- } }
-				2 { if a.tpc.rf_idx > 0 { a.tpc.rf_idx-- } }
-				3 { if a.tpc.gbb2 > 0 { a.tpc.gbb2-- } }
-				else {}
-			}
-		}
-		key_right, `l` {
-			match a.tpc.field {
-				0 { a.tpc.path = (a.tpc.path + 1) % 3 }
-				1 { if a.tpc.pa_idx < 255 { a.tpc.pa_idx++ } }
-				2 { if a.tpc.rf_idx < 255 { a.tpc.rf_idx++ } }
-				3 { if a.tpc.gbb2 < 255 { a.tpc.gbb2++ } }
+				0 { a.tpc.path = wrap_idx(a.tpc.path, d, 3) }
+				1 { a.tpc.pa_idx = clamp_i(a.tpc.pa_idx + d, 0, 255) }
+				2 { a.tpc.rf_idx = clamp_i(a.tpc.rf_idx + d, 0, 255) }
+				3 { a.tpc.gbb2 = clamp_i(a.tpc.gbb2 + d, 0, 255) }
 				else {}
 			}
 		}
@@ -2269,7 +2137,7 @@ fn (mut a App) handle_tpc_ctrl_key(k int) {
 
 fn (mut a App) render_iq_sniffer(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'iq & sniffer', 'up/down item  lr/type edit  enter run  w save  esc menu')
-	rows_txt := [
+	rows := [
 		' RXDFE ant_path : < ${a.iqs.ant_path} >  (0..3)',
 		' RXDFE node     : < ${a.iqs.node} >  (0..15)',
 		' Target PCI     : ${a.iqs.pci}_',
@@ -2280,63 +2148,25 @@ fn (mut a App) render_iq_sniffer(mut sb strings.Builder) {
 		' [RUN] Arm PDCCH Sniffer (CRNTI lower/upper)',
 		' [RUN] Trigger TXDFE Dump + dhl_ondemand_dump',
 	]
-	for i, txt in rows_txt {
-		if i == a.iqs.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 15
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_fields(mut sb, rows, a.iqs.field)
+	a.draw_tail_log(mut sb, a.log_lines, 15, true)
 }
 
 fn (mut a App) handle_iq_sniffer_key(k int) {
 	match k {
-		key_esc {
-			a.view = .menu
-		}
-		key_up {
-			a.iqs.field = if a.iqs.field > 0 { a.iqs.field - 1 } else { 8 }
-		}
-		key_down {
-			a.iqs.field = (a.iqs.field + 1) % 9
-		}
-		key_left {
+		key_esc, `q` { a.view = .menu }
+		key_up { a.iqs.field = wrap_idx(a.iqs.field, -1, 9) }
+		key_down { a.iqs.field = wrap_idx(a.iqs.field, 1, 9) }
+		key_left, key_right {
+			d := if k == key_left { -1 } else { 1 }
 			match a.iqs.field {
-				0 { a.iqs.ant_path = if a.iqs.ant_path > 0 { a.iqs.ant_path - 1 } else { 3 } }
-				1 { a.iqs.node = if a.iqs.node > 0 { a.iqs.node - 1 } else { 15 } }
-				4 { a.iqs.tx_dump = if a.iqs.tx_dump > 0 { a.iqs.tx_dump - 1 } else { tx_dump_nodes.len - 1 } }
+				0 { a.iqs.ant_path = wrap_idx(a.iqs.ant_path, d, 4) }
+				1 { a.iqs.node = wrap_idx(a.iqs.node, d, 16) }
+				4 { a.iqs.tx_dump = wrap_idx(a.iqs.tx_dump, d, tx_dump_nodes.len) }
 				else {}
 			}
 		}
-		key_right {
-			match a.iqs.field {
-				0 { a.iqs.ant_path = (a.iqs.ant_path + 1) % 4 }
-				1 { a.iqs.node = (a.iqs.node + 1) % 16 }
-				4 { a.iqs.tx_dump = (a.iqs.tx_dump + 1) % tx_dump_nodes.len }
-				else {}
-			}
-		}
-		key_backspace {
-			if a.iqs.field == 2 && a.iqs.pci.len > 0 {
-				a.iqs.pci = a.iqs.pci[..a.iqs.pci.len - 1]
-			} else if a.iqs.field == 3 && a.iqs.crnti.len > 0 {
-				a.iqs.crnti = a.iqs.crnti[..a.iqs.crnti.len - 1]
-			}
-		}
-		`w`, `W` {
-			a.export_lines('iq_sniffer', a.log_lines)
-		}
-		`q` {
-			a.view = .menu
-		}
+		`w`, `W` { a.export_lines('iq_sniffer', a.log_lines) }
 		key_enter, `y`, `Y` {
 			match a.iqs.field {
 				5 {
@@ -2364,19 +2194,16 @@ fn (mut a App) handle_iq_sniffer_key(k int) {
 			}
 		}
 		else {
-			if k >= `0` && k <= `9` {
-				ch := u8(k).ascii_str()
-				if a.iqs.field == 2 && a.iqs.pci.len < 4 {
-					a.iqs.pci += ch
-				} else if a.iqs.field == 3 && a.iqs.crnti.len < 5 {
-					a.iqs.crnti += ch
-				}
+			if a.iqs.field == 2 {
+				a.iqs.pci = edit_text(a.iqs.pci, k, 4, true)
+			} else if a.iqs.field == 3 {
+				a.iqs.crnti = edit_text(a.iqs.crnti, k, 5, true)
 			}
 		}
 	}
 }
 
-fn (mut a App) chlock_cmd() string {
+fn (a App) chlock_cmd() string {
 	rat_code := chlock_rats[a.cl_rat_i][1]
 	arfcn := if a.cl_arfcn.len > 0 { a.cl_arfcn } else { '0' }
 	mut cmd := 'AT+EMMCHLCK=1,${rat_code},${a.cl_gsm1900},${arfcn}'
@@ -2401,30 +2228,59 @@ fn (mut a App) render_chlock(mut sb strings.Builder) {
 	rat_lbl := '${chlock_rats[a.cl_rat_i][0]} (${chlock_rats[a.cl_rat_i][1]})'
 	g1900 := if a.cl_gsm1900 == 1 { 'Yes (1)' } else { 'No (0)' }
 	mhz := earfcn_to_mhz(chlock_rats[a.cl_rat_i][0], parse_i32_def(a.cl_arfcn, -1))
-	rows_txt := [
+	rows := [
 		' rat      : < ${rat_lbl} >',
 		' gsm1900  : < ${g1900} >',
 		' arfcn    : ${a.cl_arfcn}_  (${mhz})',
 		' cell/pci : ${a.cl_pci}_',
 		' mode     : < ${chlock_modes[a.cl_mode_i]} >',
 	]
-	for i, txt in rows_txt {
-		if i == a.cl_field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
-
+	a.draw_fields(mut sb, rows, a.cl_field)
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.chlock_cmd()}\x1b[0m')
-	a.line(mut sb, ' \x1b[2mnote: toggle Airplane Mode or press [r] to apply lock\x1b[0m')
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 16
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
+	a.line(mut sb, ' \x1b[2mnote: toggle Airplane Mode or press [r] to apply\x1b[0m')
+	a.draw_tail_log(mut sb, a.log_lines, 16, true)
+}
+
+fn (mut a App) handle_chlock_key(k int) {
+	match k {
+		key_esc { a.view = .menu }
+		key_up { a.cl_field = wrap_idx(a.cl_field, -1, 5) }
+		key_down { a.cl_field = wrap_idx(a.cl_field, 1, 5) }
+		key_left, key_right {
+			d := if k == key_left { -1 } else { 1 }
+			if a.cl_field == 0 {
+				a.cl_rat_i = wrap_idx(a.cl_rat_i, d, chlock_rats.len)
+			} else if a.cl_field == 1 {
+				a.cl_gsm1900 = 1 - a.cl_gsm1900
+			} else if a.cl_field == 4 {
+				a.cl_mode_i = wrap_idx(a.cl_mode_i, d, chlock_modes.len)
+			}
+		}
+		`y`, `Y`, key_enter {
+			cmd := a.chlock_cmd()
+			r := a.modem.send(cmd, 2000, false)
+			a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
+			for l in r.lines {
+				a.log_lines << '  ${l}'
+			}
+			a.refresh_chlock()
+		}
+		`u`, `U` {
+			r := a.modem.send('AT+EMMCHLCK=0', 2000, false)
+			a.log_lines << '> AT+EMMCHLCK=0 -> ${ok_err(r.ok)}'
+			a.refresh_chlock()
+		}
+		`r`, `R` {
+			r := a.modem.send('AT+CFUN=1,1', 2500, false)
+			a.log_lines << '> AT+CFUN=1,1 -> ${if r.ok { 'OK' } else { 'sent' }}'
+		}
+		else {
+			if a.cl_field == 2 {
+				a.cl_arfcn = edit_text(a.cl_arfcn, k, 8, true)
+			} else if a.cl_field == 3 {
+				a.cl_pci = edit_text(a.cl_pci, k, 4, true)
+			}
 		}
 	}
 }
@@ -2433,7 +2289,7 @@ fn (a App) ant_egmc_key() string {
 	return if a.ant_target == 1 { 'nr_rx_path' } else { 'rx_path' }
 }
 
-fn (mut a App) ant_cmd() string {
+fn (a App) ant_cmd() string {
 	key := a.ant_egmc_key()
 	if !a.ant_force {
 		return 'AT+EGMC=1,"${key}",0'
@@ -2451,32 +2307,50 @@ fn (mut a App) render_antenna(mut sb strings.Builder) {
 		a.line(mut sb, ' rx_rssi : ${a.ant_rssi}')
 	}
 	a.hr(mut sb)
-
 	f_s := if a.ant_force { 'ENABLE (1)' } else { 'DISABLE (0)' }
 	m2 := ant_2rx_masks[a.ant_2rx_i]
 	m4 := ant_4rx_masks[a.ant_4rx_i]
-	rows_txt := [
+	rows := [
 		' target   : < ${ant_targets[a.ant_target]} >',
 		' force rx : < ${f_s} >',
 		' 2Rx mask : < ${m2.val} - ${m2.label} >',
 		' 4Rx mask : < ${m4.val} - ${m4.label} >',
 	]
-	for i, txt in rows_txt {
-		if i == a.ant_field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.ant_field)
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.ant_cmd()}\x1b[0m')
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 15
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
+	a.draw_tail_log(mut sb, a.log_lines, 15, true)
+}
+
+fn (mut a App) handle_antenna_key(k int) {
+	match k {
+		key_up, `k` { a.ant_field = wrap_idx(a.ant_field, -1, 4) }
+		key_down, `j` { a.ant_field = wrap_idx(a.ant_field, 1, 4) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
+			match a.ant_field {
+				0 {
+					a.ant_target = 1 - a.ant_target
+					a.refresh_antenna()
+				}
+				1 { a.ant_force = !a.ant_force }
+				2 { a.ant_2rx_i = wrap_idx(a.ant_2rx_i, d, ant_2rx_masks.len) }
+				else { a.ant_4rx_i = wrap_idx(a.ant_4rx_i, d, ant_4rx_masks.len) }
+			}
 		}
+		key_enter {
+			cmd := a.ant_cmd()
+			r := a.modem.send(cmd, 2000, false)
+			a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
+			a.refresh_antenna()
+		}
+		`s`, `S` {
+			a.sample_ant_rssi()
+			a.log_lines << '> rx_rssi -> ${a.ant_rssi}'
+		}
+		`r` { a.refresh_antenna() }
+		key_esc, `q` { a.view = .menu }
+		else {}
 	}
 }
 
@@ -2487,22 +2361,19 @@ fn (a App) force_tx_cmd() !string {
 
 	if rat == 6 {
 		if a.ftx.mode == 2 {
-			return error('LTE_TDD does not support Read mode')
+			return error('LTE_TDD read unsupported')
 		}
 		return 'AT+EGMC=1,"lte_tdd_tx_rx",${a.ftx.mode},${st_tx},${st_rx}'
 	}
-
 	if a.ftx.scope == 0 && a.ftx.band.len == 0 {
-		return error('band cannot be empty in By band mode')
+		return error('empty band')
 	}
-
 	if rat == 5 {
 		if a.ftx.scope == 0 {
 			return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode + 3},${st_tx},${st_rx},${a.ftx.band}'
 		}
 		return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode},${st_tx},${st_rx},1'
 	}
-
 	if a.ftx.scope == 0 {
 		return 'AT+ETXANT=${a.ftx.mode + 3},${rat},${st_tx},${a.ftx.band}'
 	}
@@ -2512,7 +2383,7 @@ fn (a App) force_tx_cmd() !string {
 fn (mut a App) render_force_tx(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'force tx ant', 'up/down field  left/right change  0-9 band  y/enter send  esc menu')
 	rat_lbl := '${tas_rats[a.ftx.rat_i][0]} (${tas_rats[a.ftx.rat_i][1]})'
-	rows_txt := [
+	rows := [
 		' scope    : < ${tas_scopes[a.ftx.scope]} >',
 		' mode     : < ${tas_modes[a.ftx.mode]} >',
 		' rat      : < ${rat_lbl} >',
@@ -2520,13 +2391,7 @@ fn (mut a App) render_force_tx(mut sb strings.Builder) {
 		' state tx : < ${a.ftx.state_tx} >  (0..23)',
 		' state rx : < ${a.ftx.state_rx} >  (NR / LTE_TDD)',
 	]
-	for i, txt in rows_txt {
-		if i == a.ftx.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.ftx.field)
 	a.hr(mut sb)
 	mut cmd_err := ''
 	cmd := a.force_tx_cmd() or {
@@ -2539,52 +2404,25 @@ fn (mut a App) render_force_tx(mut sb strings.Builder) {
 		a.line(mut sb, ' \x1b[2mcmd: ${cmd}\x1b[0m')
 	}
 	if a.ftx.scope == 1 && a.ftx.rat_i != 5 {
-		a.line(mut sb, ' \x1b[1mWarning:\x1b[0m By RAT writes force state to NVRAM!')
+		a.line(mut sb, ' \x1b[1mWARN:\x1b[0m writes NVRAM')
 	}
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 15
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_tail_log(mut sb, a.log_lines, 15, true)
 }
 
 fn (mut a App) handle_force_tx_key(k int) {
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_up, `k` {
-			a.ftx.field = if a.ftx.field > 0 { a.ftx.field - 1 } else { 5 }
-		}
-		key_down, `j` {
-			a.ftx.field = (a.ftx.field + 1) % 6
-		}
-		key_left, `h` {
+		key_esc, `q` { a.view = .menu }
+		key_up, `k` { a.ftx.field = wrap_idx(a.ftx.field, -1, 6) }
+		key_down, `j` { a.ftx.field = wrap_idx(a.ftx.field, 1, 6) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
 			match a.ftx.field {
 				0 { a.ftx.scope = 1 - a.ftx.scope }
-				1 { a.ftx.mode = if a.ftx.mode > 0 { a.ftx.mode - 1 } else { tas_modes.len - 1 } }
-				2 { a.ftx.rat_i = if a.ftx.rat_i > 0 { a.ftx.rat_i - 1 } else { tas_rats.len - 1 } }
-				4 { a.ftx.state_tx = if a.ftx.state_tx > 0 { a.ftx.state_tx - 1 } else { 23 } }
-				5 { a.ftx.state_rx = if a.ftx.state_rx > 0 { a.ftx.state_rx - 1 } else { 23 } }
+				1 { a.ftx.mode = wrap_idx(a.ftx.mode, d, tas_modes.len) }
+				2 { a.ftx.rat_i = wrap_idx(a.ftx.rat_i, d, tas_rats.len) }
+				4 { a.ftx.state_tx = wrap_idx(a.ftx.state_tx, d, 24) }
+				5 { a.ftx.state_rx = wrap_idx(a.ftx.state_rx, d, 24) }
 				else {}
-			}
-		}
-		key_right, `l` {
-			match a.ftx.field {
-				0 { a.ftx.scope = 1 - a.ftx.scope }
-				1 { a.ftx.mode = (a.ftx.mode + 1) % tas_modes.len }
-				2 { a.ftx.rat_i = (a.ftx.rat_i + 1) % tas_rats.len }
-				4 { a.ftx.state_tx = (a.ftx.state_tx + 1) % 24 }
-				5 { a.ftx.state_rx = (a.ftx.state_rx + 1) % 24 }
-				else {}
-			}
-		}
-		key_backspace {
-			if a.ftx.field == 3 && a.ftx.band.len > 0 {
-				a.ftx.band = a.ftx.band[..a.ftx.band.len - 1]
 			}
 		}
 		`y`, `Y`, key_enter {
@@ -2599,8 +2437,8 @@ fn (mut a App) handle_force_tx_key(k int) {
 			}
 		}
 		else {
-			if a.ftx.field == 3 && k >= `0` && k <= `9` && a.ftx.band.len < 4 {
-				a.ftx.band += u8(k).ascii_str()
+			if a.ftx.field == 3 {
+				a.ftx.band = edit_text(a.ftx.band, k, 4, true)
 			}
 		}
 	}
@@ -2611,27 +2449,59 @@ fn (mut a App) render_band_5g(mut sb strings.Builder) {
 	ca_s := if a.b5_ca_on == 1 { '1 (ON)' } else { '0 (OFF)' }
 	hp_s := if a.b5_hpue == 1 { '1 (ON)' } else { '0 (OFF)' }
 	ts_s := if a.b5_testsim == 1 { '1 (ON)' } else { '0 (OFF)' }
-	rows_txt := [
+	rows := [
 		' 5G option (E5GOPT)   : < ${opt_5g_modes[a.b5_opt_i][0]} (${opt_5g_modes[a.b5_opt_i][1]}) >',
 		' LTE CA    (ECASW)    : < ${ca_s} >',
 		' LTE HPUE  (SBP_HPUE) : < ${hp_s} >',
 		' Test SIM  (ETESTSIM) : < ${ts_s} >',
 	]
-	for i, txt in rows_txt {
-		if i == a.b5_field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.b5_field)
 	a.hr(mut sb)
-	max_l := a.rows - 11
-	limit := if max_l > 0 { max_l } else { 4 }
+	limit := max_i(4, a.rows - 11)
 	for i, l in a.b5_info {
 		if i >= limit {
 			break
 		}
 		a.line(mut sb, ' ${l}')
+	}
+}
+
+fn (mut a App) handle_band_5g_key(k int) {
+	match k {
+		key_up, `k` { a.b5_field = wrap_idx(a.b5_field, -1, 4) }
+		key_down, `j` { a.b5_field = wrap_idx(a.b5_field, 1, 4) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
+			match a.b5_field {
+				0 { a.b5_opt_i = wrap_idx(a.b5_opt_i, d, opt_5g_modes.len) }
+				1 { a.b5_ca_on = 1 - a.b5_ca_on }
+				2 { a.b5_hpue = 1 - a.b5_hpue }
+				else { a.b5_testsim = 1 - a.b5_testsim }
+			}
+		}
+		key_enter {
+			cmd := match a.b5_field {
+				0 { 'AT+E5GOPT=${opt_5g_modes[a.b5_opt_i][0]}' }
+				1 { 'AT+ECASW=${a.b5_ca_on}' }
+				2 { 'AT+ESBP=5,"SBP_HPUE",${a.b5_hpue}' }
+				else { 'AT+ETESTSIM=${a.b5_testsim}' }
+			}
+			r := a.modem.send(cmd, 2000, false)
+			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
+			a.refresh_band_5g()
+		}
+		`r` { a.refresh_band_5g() }
+		`b`, `B` {
+			a.view = .band_select
+			a.load_band_select()
+		}
+		`m`, `M` {
+			a.mimo.field = 0
+			a.view = .rx_mimo
+			a.refresh_rx_mimo()
+		}
+		key_esc, `q` { a.view = .menu }
+		else {}
 	}
 }
 
@@ -2674,20 +2544,16 @@ fn (mut a App) render_rx_mimo(mut sb strings.Builder) {
 	cur := if a.mimo.current.len > 0 { a.mimo.current } else { '-' }
 	a.line(mut sb, ' current : ${cur}')
 	a.hr(mut sb)
-
 	v := a.mimo_eff_vals()
+	mut rows := []string{}
 	for i, lbl in rx_mimo_labels {
 		chk := if v[i] != 0 { '[x]' } else { '[ ]' }
-		txt := ' ${chk} ${lbl}'
-		if i == a.mimo.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
+		rows << ' ${chk} ${lbl}'
 	}
+	a.draw_fields(mut sb, rows, a.mimo.field)
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.mimo_cmd()}\x1b[0m')
-	a.line(mut sb, ' \x1b[2mnote: reboot modem [R] after applying\x1b[0m')
+	a.line(mut sb, ' \x1b[2mnote: press R to reboot modem\x1b[0m')
 }
 
 fn (mut a App) handle_rx_mimo_key(k int) {
@@ -2696,24 +2562,18 @@ fn (mut a App) handle_rx_mimo_key(k int) {
 			a.view = .band_5g
 			a.refresh_band_5g()
 		}
-		key_up, `k` {
-			a.mimo.field = if a.mimo.field > 0 { a.mimo.field - 1 } else { 5 }
-		}
-		key_down, `j` {
-			a.mimo.field = (a.mimo.field + 1) % 6
-		}
+		key_up, `k` { a.mimo.field = wrap_idx(a.mimo.field, -1, 6) }
+		key_down, `j` { a.mimo.field = wrap_idx(a.mimo.field, 1, 6) }
 		` `, key_left, key_right, `h`, `l` {
 			a.mimo.vals[a.mimo.field] = 1 - a.mimo.vals[a.mimo.field]
 		}
 		`y`, `Y`, key_enter {
 			cmd := a.mimo_cmd()
 			r := a.modem.send(cmd, 2000, false)
-			a.status_msg = '${cmd} -> ${ok_err(r.ok)} (press R to reboot modem)'
+			a.status_msg = '${cmd} -> ${ok_err(r.ok)} (R reboot)'
 			a.refresh_rx_mimo()
 		}
-		`r` {
-			a.refresh_rx_mimo()
-		}
+		`r` { a.refresh_rx_mimo() }
 		`R` {
 			r := a.modem.send('AT+CFUN=1,1', 2500, false)
 			a.status_msg = 'AT+CFUN=1,1 -> ${ok_err(r.ok)}'
@@ -2763,19 +2623,14 @@ fn parse_epbseh_nr(lines []string, force_words int) ([]u32, bool) {
 			if hex_s.len == 0 {
 				return []u32{}, false
 			}
-			words := if force_words > 0 {
-				force_words
-			} else {
-				(hex_s.len + 7) / 8
-			}
+			words := if force_words > 0 { force_words } else { (hex_s.len + 7) / 8 }
 			target_len := words * 8
 			if hex_s.len < target_len {
 				hex_s = rep(`0`, target_len - hex_s.len) + hex_s
 			}
 			mut out := []u32{len: words}
 			for i := 0; i < words; i++ {
-				chunk := hex_s[i * 8..(i + 1) * 8]
-				out[i] = u32(strconv.parse_uint(chunk, 16, 32) or { 0 })
+				out[i] = u32(strconv.parse_uint(hex_s[i * 8..(i + 1) * 8], 16, 32) or { 0 })
 			}
 			return out, true
 		}
@@ -2795,9 +2650,8 @@ fn any_u32_nonzero(arr []u32) bool {
 fn (mut a App) rebuild_band_entries() {
 	mut list := []BandEntry{}
 
-	std_gsm := [1, 3, 4, 7]
 	mut seen_gsm := u32(0)
-	for b in std_gsm {
+	for b in [1, 3, 4, 7] {
 		mask := u32(1) << u32(b)
 		if (a.bs.epbse_sup[0] & mask) != 0 {
 			list << BandEntry{
@@ -2860,11 +2714,11 @@ fn (mut a App) rebuild_band_entries() {
 	}
 
 	for w := 0; w < a.bs.nr_sup.len; w++ {
+		cur_w := if w < a.bs.nr_cur.len { a.bs.nr_cur[w] } else { u32(0) }
 		for b := 0; b < 32; b++ {
 			mask := u32(1) << u32(b)
 			if (a.bs.nr_sup[w] & mask) != 0 {
 				bnum := w * 32 + b + 1
-				cur_w := if w < a.bs.nr_cur.len { a.bs.nr_cur[w] } else { u32(0) }
 				list << BandEntry{
 					rat: 3
 					word: w
@@ -2925,7 +2779,7 @@ fn (mut a App) load_band_select() {
 	a.rebuild_band_entries()
 	a.bs.sel = 0
 	a.bs.scroll = 0
-	a.status_msg = 'loaded bands (lte_ext:${a.bs.lte_extend} nr:${a.bs.has_nr})'
+	a.status_msg = 'bands loaded (ext:${a.bs.lte_extend} nr:${a.bs.has_nr})'
 }
 
 fn (a App) tab_entry_indices(rat int) []int {
@@ -2957,10 +2811,10 @@ fn (a App) build_band_cmds() !(string, string) {
 	}
 
 	if a.bs.epbse_cur[0] != 0 && g[0] == 0 {
-		return error('forbid: keep at least 1 GSM band')
+		return error('keep >=1 GSM band')
 	}
 	if a.bs.epbse_cur[1] != 0 && g[1] == 0 {
-		return error('forbid: keep at least 1 UMTS band')
+		return error('keep >=1 UMTS band')
 	}
 	mut cur_lte := u32(0)
 	mut new_lte := u32(0)
@@ -2969,10 +2823,10 @@ fn (a App) build_band_cmds() !(string, string) {
 		new_lte |= g[w]
 	}
 	if cur_lte != 0 && new_lte == 0 {
-		return error('forbid: keep at least 1 LTE band')
+		return error('keep >=1 LTE band')
 	}
 	if a.bs.has_nr && any_u32_nonzero(a.bs.nr_cur) && !any_u32_nonzero(nr) {
-		return error('forbid: keep at least 1 NR band')
+		return error('keep >=1 NR band')
 	}
 
 	if g[0] == 0 {
@@ -3001,7 +2855,6 @@ fn (a App) build_band_cmds() !(string, string) {
 		}
 		epbseh = 'AT+EPBSEH="${g[0]:08x}","${g[1]:08x}","${g[2]:08x}${g[3]:08x}${g[4]:08x}","${nr_hex.str()}"'
 	}
-
 	return epbse, epbseh
 }
 
@@ -3012,24 +2865,23 @@ fn (mut a App) apply_band_select() {
 	}
 	r1 := a.modem.send(epbse, 2500, false)
 	if !r1.ok {
-		a.status_msg = 'EPBSE failed (ERR/timeout)'
+		a.status_msg = 'epbse fail'
 		return
 	}
 	if epbseh.len > 0 {
 		r2 := a.modem.send(epbseh, 2500, false)
 		if !r2.ok {
-			a.status_msg = 'EPBSE OK, EPBSEH failed'
+			a.status_msg = 'epbseh fail'
 			return
 		}
 	}
 	a.load_band_select()
-	a.status_msg = 'bands applied (toggle Airplane Mode or press R to reboot modem)'
+	a.status_msg = 'bands applied (R reboot)'
 }
 
 fn (mut a App) render_band_select(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'band select', 'tab rat  space toggle  o only  a all  d orig  y apply  R reboot  esc back')
-
-	mut tab_line := ' '
+	mut tabs := []string{}
 	for t, name in band_rat_names {
 		idxs := a.tab_entry_indices(t)
 		mut on := 0
@@ -3038,41 +2890,27 @@ fn (mut a App) render_band_select(mut sb strings.Builder) {
 				on++
 			}
 		}
-		lbl := '${name}(${on}/${idxs.len})'
-		if t == a.bs.tab {
-			tab_line += '\x1b[7m ${lbl} \x1b[0m '
-		} else {
-			tab_line += ' ${lbl}  '
-		}
+		tabs << '${name}(${on}/${idxs.len})'
 	}
-	sb.write_string(tab_line + '\r\n')
+	a.draw_tabs(mut sb, tabs, a.bs.tab)
 	a.hr(mut sb)
 
 	idxs := a.tab_entry_indices(a.bs.tab)
-	vis := if a.rows > 11 { a.rows - 10 } else { 4 }
-
+	vis := max_i(4, a.rows - 10)
 	if idxs.len == 0 {
-		a.line(mut sb, ' \x1b[2m(no supported bands reported for ${band_rat_names[a.bs.tab]})\x1b[0m')
+		a.line(mut sb, ' \x1b[2m(no ${band_rat_names[a.bs.tab]} bands)\x1b[0m')
 	} else {
-		if a.bs.sel >= idxs.len {
-			a.bs.sel = idxs.len - 1
-		}
+		a.bs.sel = clamp_i(a.bs.sel, 0, idxs.len - 1)
 		if a.bs.sel < a.bs.scroll {
 			a.bs.scroll = a.bs.sel
 		} else if a.bs.sel >= a.bs.scroll + vis {
 			a.bs.scroll = a.bs.sel - vis + 1
 		}
-
-		end := if a.bs.scroll + vis < idxs.len { a.bs.scroll + vis } else { idxs.len }
+		end := min_i(a.bs.scroll + vis, idxs.len)
 		for row := a.bs.scroll; row < end; row++ {
 			e := a.bs.entries[idxs[row]]
 			chk := if e.enabled { '[x]' } else { '[ ]' }
-			txt := ' ${chk} ${e.label}'
-			if row == a.bs.sel {
-				sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-			} else {
-				a.line(mut sb, txt)
-			}
+			a.draw_field(mut sb, ' ${chk} ${e.label}', row == a.bs.sel)
 		}
 		if idxs.len > vis {
 			a.line(mut sb, ' \x1b[2m... ${a.bs.sel + 1}/${idxs.len}\x1b[0m')
@@ -3103,25 +2941,17 @@ fn (mut a App) handle_band_select_key(k int) {
 			a.refresh_band_5g()
 		}
 		key_tab, key_right, `l` {
-			a.bs.tab = (a.bs.tab + 1) % 4
+			a.bs.tab = wrap_idx(a.bs.tab, 1, 4)
 			a.bs.sel = 0
 			a.bs.scroll = 0
 		}
 		key_left, `h` {
-			a.bs.tab = if a.bs.tab > 0 { a.bs.tab - 1 } else { 3 }
+			a.bs.tab = wrap_idx(a.bs.tab, -1, 4)
 			a.bs.sel = 0
 			a.bs.scroll = 0
 		}
-		key_up, `k` {
-			if idxs.len > 0 {
-				a.bs.sel = if a.bs.sel > 0 { a.bs.sel - 1 } else { idxs.len - 1 }
-			}
-		}
-		key_down, `j` {
-			if idxs.len > 0 {
-				a.bs.sel = (a.bs.sel + 1) % idxs.len
-			}
-		}
+		key_up, `k` { a.bs.sel = wrap_idx(a.bs.sel, -1, idxs.len) }
+		key_down, `j` { a.bs.sel = wrap_idx(a.bs.sel, 1, idxs.len) }
 		` ` {
 			if idxs.len > 0 && a.bs.sel < idxs.len {
 				ei := idxs[a.bs.sel]
@@ -3132,29 +2962,25 @@ fn (mut a App) handle_band_select_key(k int) {
 			if idxs.len > 0 && a.bs.sel < idxs.len {
 				target := idxs[a.bs.sel]
 				for ei in idxs {
-					a.bs.entries[ei].enabled = (ei == target)
+					a.bs.entries[ei].enabled = ei == target
 				}
-				a.status_msg = 'selected only ${a.bs.entries[target].label} (press y to apply)'
+				a.status_msg = 'only ${a.bs.entries[target].label} (y apply)'
 			}
 		}
 		`a`, `A` {
 			for ei in idxs {
 				a.bs.entries[ei].enabled = true
 			}
-			a.status_msg = 'all supported ${band_rat_names[a.bs.tab]} bands checked'
+			a.status_msg = 'all ${band_rat_names[a.bs.tab]} enabled'
 		}
 		`d`, `D` {
 			a.bs.epbse_cur = a.bs.epbse_orig
 			a.bs.nr_cur = a.bs.nr_orig.clone()
 			a.rebuild_band_entries()
-			a.status_msg = 'restored initial masks (press y to apply)'
+			a.status_msg = 'restored orig (y apply)'
 		}
-		`y`, `Y`, key_enter {
-			a.apply_band_select()
-		}
-		`r` {
-			a.load_band_select()
-		}
+		`y`, `Y`, key_enter { a.apply_band_select() }
+		`r` { a.load_band_select() }
 		`R` {
 			r := a.modem.send('AT+CFUN=1,1', 2500, false)
 			a.status_msg = 'AT+CFUN=1,1 -> ${ok_err(r.ok)}'
@@ -3165,10 +2991,15 @@ fn (mut a App) handle_band_select_key(k int) {
 
 fn (mut a App) render_log_view(mut sb strings.Builder, title string, footer string) {
 	a.draw_chrome(mut sb, title, footer)
-	max_lines := a.rows - 5
-	start := if max_lines > 0 && a.log_lines.len > max_lines { a.log_lines.len - max_lines } else { 0 }
-	for i := start; i < a.log_lines.len; i++ {
-		a.line(mut sb, ' ${a.log_lines[i]}')
+	a.draw_tail_log(mut sb, a.log_lines, 5, false)
+}
+
+fn (mut a App) handle_probe_key(k int) {
+	match k {
+		`r` { a.run_probe_view() }
+		`w`, `W` { a.export_lines('probe', a.log_lines) }
+		key_esc, `q` { a.view = .menu }
+		else {}
 	}
 }
 
@@ -3179,8 +3010,17 @@ fn (mut a App) render_mipi_cfg(mut sb strings.Builder) {
 	a.line(mut sb, ' ports to scan : 0..${a.mipi_max_port}  (usid 0..15, reg 0x1E)')
 	a.line(mut sb, ' sequence      : CFUN=0 -> EGCMD=53 -> scan -> CFUN=1,1')
 	a.hr(mut sb)
-	a.line(mut sb, ' \x1b[1mNotice:\x1b[0m enable Airplane Mode first. Data drops briefly.')
-	a.line(mut sb, ' Press [y] to start scan, [esc] to cancel.')
+	a.line(mut sb, ' \x1b[1mNotice:\x1b[0m Airplane Mode first; link restarts.')
+}
+
+fn (mut a App) handle_mipi_cfg_key(k int) {
+	match k {
+		key_left, `h` { a.mipi_max_port = max_i(0, a.mipi_max_port - 1) }
+		key_right, `l` { a.mipi_max_port = min_i(3, a.mipi_max_port + 1) }
+		`y`, `Y` { a.run_mipi_scan() }
+		key_esc, `q`, `n` { a.view = .menu }
+		else {}
+	}
 }
 
 fn (mut a App) render_mipi_run(mut sb strings.Builder) {
@@ -3194,40 +3034,59 @@ fn (mut a App) render_mipi_run(mut sb strings.Builder) {
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[1mPORT  USID  MAN_ID  PROD  VENDOR\x1b[0m')
 	if a.mipi_devs.len == 0 {
-		a.line(mut sb, ' \x1b[2m(no devices detected yet)\x1b[0m')
-	} else {
-		max_show := a.rows - 8
-		for i, d in a.mipi_devs {
-			if i >= max_show {
-				break
-			}
-			row := '${d.port:<4}  0x${d.usid:02X}  0x${d.man_id:04X}  0x${d.reg_1d:02X}  ${d.vendor}'
-			if a.mipi_done && i == a.mipi_sel {
-				sb.write_string(' \x1b[7m${pad_right(row, a.cols - 2)}\x1b[0m\r\n')
-			} else {
-				a.line(mut sb, ' ${row}')
-			}
+		a.line(mut sb, ' \x1b[2m(no devices)\x1b[0m')
+		return
+	}
+	max_show := a.rows - 8
+	for i, d in a.mipi_devs {
+		if i >= max_show {
+			break
+		}
+		row := '${d.port:<4}  0x${d.usid:02X}  0x${d.man_id:04X}  0x${d.reg_1d:02X}  ${d.vendor}'
+		if a.mipi_done && i == a.mipi_sel {
+			sb.write_string(' \x1b[7m${pad_right(row, a.cols - 2)}\x1b[0m\r\n')
+		} else {
+			a.line(mut sb, ' ${row}')
 		}
 	}
+}
+
+fn (mut a App) handle_mipi_run_key(k int) {
+	match k {
+		key_up, `k` { a.mipi_sel = wrap_idx(a.mipi_sel, -1, a.mipi_devs.len) }
+		key_down, `j` { a.mipi_sel = wrap_idx(a.mipi_sel, 1, a.mipi_devs.len) }
+		`d`, `D` {
+			if a.mipi_done && a.mipi_devs.len > 0 && a.mipi_sel < a.mipi_devs.len {
+				a.run_mipi_dump(a.mipi_devs[a.mipi_sel], false)
+			}
+		}
+		`r` { a.run_mipi_scan() }
+		key_esc, `q` { a.view = .menu }
+		else {}
+	}
+}
+
+fn (a App) format_mipi_dump_row(base int) string {
+	mut row := '0x${base:02X}:'
+	for off := 0; off < 8; off++ {
+		idx := base + off
+		if idx < a.mipi_dump_regs.len && a.mipi_dump_regs[idx] >= 0 {
+			row += ' ${a.mipi_dump_regs[idx]:02X}'
+		} else {
+			row += ' --'
+		}
+	}
+	return row
 }
 
 fn (a App) format_mipi_dump_export() []string {
 	d := a.mipi_dump_dev
 	mode_s := if a.mipi_dump_ext { 'EXT 0x00..0xFF' } else { 'STD 0x00..0x1F' }
-	mut out := []string{}
+	mut out := []string{cap: 36}
 	out << 'MIPI RFFE dump port=${d.port} usid=0x${d.usid:02X} man=0x${d.man_id:04X} (${d.vendor}) [${mode_s}]'
 	out << 'addr   +0 +1 +2 +3 +4 +5 +6 +7'
 	for base := 0; base < a.mipi_dump_regs.len; base += 8 {
-		mut row := '0x${base:02X}:'
-		for off := 0; off < 8; off++ {
-			idx := base + off
-			if idx < a.mipi_dump_regs.len && a.mipi_dump_regs[idx] >= 0 {
-				row += ' ${a.mipi_dump_regs[idx]:02X}'
-			} else {
-				row += ' --'
-			}
-		}
-		out << row
+		out << a.format_mipi_dump_row(base)
 	}
 	return out
 }
@@ -3239,31 +3098,44 @@ fn (mut a App) render_mipi_dump(mut sb strings.Builder) {
 	} else {
 		'e ext 0x00..FF  w save  esc back'
 	}
-	mode_s := if a.mipi_dump_ext {
-		'EXT page ${a.mipi_dump_page + 1}/8'
-	} else {
-		'STD 0x00..0x1F'
-	}
+	mode_s := if a.mipi_dump_ext { 'EXT page ${a.mipi_dump_page + 1}/8' } else { 'STD 0x00..0x1F' }
 	a.draw_chrome(mut sb, 'mipi regs', foot)
 	a.line(mut sb, ' \x1b[1mport ${d.port}  usid 0x${d.usid:02X}  man 0x${d.man_id:04X} (${d.vendor})  [${mode_s}]\x1b[0m')
 	a.hr(mut sb)
 	a.line(mut sb, ' addr  +0 +1 +2 +3 +4 +5 +6 +7')
 	page_base := if a.mipi_dump_ext { a.mipi_dump_page * 32 } else { 0 }
 	for row_off := 0; row_off < 32; row_off += 8 {
-		base := page_base + row_off
-		mut row := ' 0x${base:02X}:'
-		for off := 0; off < 8; off++ {
-			idx := base + off
-			if idx < a.mipi_dump_regs.len && a.mipi_dump_regs[idx] >= 0 {
-				row += ' ${a.mipi_dump_regs[idx]:02X}'
-			} else {
-				row += ' --'
-			}
-		}
-		a.line(mut sb, row)
+		a.line(mut sb, ' ' + a.format_mipi_dump_row(page_base + row_off))
 	}
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2m0x1D=ProductID  0x1E=ManID[7:0]  0x1F=ManID[9:8]+USID\x1b[0m')
+}
+
+fn (mut a App) handle_mipi_dump_key(k int) {
+	match k {
+		key_esc, `q` { a.view = .mipi_run }
+		`e`, `E` {
+			if !a.mipi_dump_ext {
+				a.run_mipi_dump(a.mipi_dump_dev, true)
+			}
+		}
+		`s`, `S` {
+			if a.mipi_dump_ext {
+				a.run_mipi_dump(a.mipi_dump_dev, false)
+			}
+		}
+		`w`, `W` {
+			tag := 'mipi_p${a.mipi_dump_dev.port}_u${a.mipi_dump_dev.usid:02x}'
+			a.export_lines(tag, a.format_mipi_dump_export())
+		}
+		key_left, `h`, key_right, `l` {
+			if a.mipi_dump_ext {
+				d := if k == key_left || k == `h` { -1 } else { 1 }
+				a.mipi_dump_page = wrap_idx(a.mipi_dump_page, d, 8)
+			}
+		}
+		else {}
+	}
 }
 
 fn parse_erftx_bpi(lines []string) (u64, u64, bool) {
@@ -3285,14 +3157,11 @@ fn parse_erftx_bpi(lines []string) (u64, u64, bool) {
 }
 
 fn (a App) dat_cmd() string {
-	if a.tuner.dat_on {
-		return 'AT+ERFIDX=0,${a.tuner.dat_idx}'
-	}
-	return 'AT+ERFIDX=0,-1'
+	return if a.tuner.dat_on { 'AT+ERFIDX=0,${a.tuner.dat_idx}' } else { 'AT+ERFIDX=0,-1' }
 }
 
 fn (mut a App) run_bpi_read() {
-	a.status_msg = 'reading BPI (CFUN=0 -> EGCMD=53 -> ERFTX=12,1,0)...'
+	a.status_msg = 'reading BPI...'
 	a.render()
 	a.modem.send('AT+CFUN=0', 2500, false)
 	a.modem.send('AT+EGCMD=53', 1500, false)
@@ -3308,82 +3177,52 @@ fn (mut a App) run_bpi_read() {
 		a.log_lines << '  ${l}'
 	}
 	a.modem.send('AT+CFUN=1,1', 2500, false)
-	a.status_msg = if ok {
-		'BPI read OK (modem reset sent)'
-	} else {
-		'BPI read failed (modem reset sent)'
+	a.status_msg = if ok { 'BPI ok (reset sent)' } else { 'BPI fail (reset sent)' }
+}
+
+fn format_bpi_bits(val u64, hi int, lo int) string {
+	mut sb := strings.new_builder(20)
+	for b := hi; b >= lo; b-- {
+		sb.write_u8(if (val & (u64(1) << u64(b))) != 0 { `1` } else { `0` })
+		if b % 4 == 0 && b > lo {
+			sb.write_u8(` `)
+		}
 	}
+	return sb.str()
 }
 
 fn (mut a App) render_ant_tuner(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'antenna tuner', 'up/down dat  left/right change  enter set dat  b read bpi  esc menu')
 	a.line(mut sb, ' \x1b[1mDAT (Dynamic Antenna Tuning)\x1b[0m')
 	dat_s := if a.tuner.dat_on { 'ENABLE' } else { 'DISABLE (-1)' }
-	rows_txt := [
+	rows := [
 		' dat mode  : < ${dat_s} >',
 		' dat index : < ${a.tuner.dat_idx} >  (0..15)',
 	]
-	for i, txt in rows_txt {
-		if i == a.tuner.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
+	a.draw_fields(mut sb, rows, a.tuner.field)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.dat_cmd()}\x1b[0m')
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[1mBPI Pins (read-only, offline)\x1b[0m')
 	if a.tuner.bpi_valid {
 		a.line(mut sb, ' BPI1 : 0x${a.tuner.bpi_d1:08X}   BPI2 : 0x${a.tuner.bpi_d2:08X}')
-		mut hi := strings.new_builder(20)
-		mut lo := strings.new_builder(20)
-		for b := 31; b >= 16; b-- {
-			hi.write_u8(if (a.tuner.bpi_d1 & (u64(1) << u64(b))) != 0 { `1` } else { `0` })
-			if b % 4 == 0 && b > 16 {
-				hi.write_u8(` `)
-			}
-		}
-		for b := 15; b >= 0; b-- {
-			lo.write_u8(if (a.tuner.bpi_d1 & (u64(1) << u64(b))) != 0 { `1` } else { `0` })
-			if b % 4 == 0 && b > 0 {
-				lo.write_u8(` `)
-			}
-		}
-		a.line(mut sb, ' pin 31..16 : ${hi.str()}')
-		a.line(mut sb, ' pin 15..0  : ${lo.str()}')
+		a.line(mut sb, ' pin 31..16 : ${format_bpi_bits(a.tuner.bpi_d1, 31, 16)}')
+		a.line(mut sb, ' pin 15..0  : ${format_bpi_bits(a.tuner.bpi_d1, 15, 0)}')
 	} else {
-		a.line(mut sb, ' \x1b[2mpress [b] to read BPI pins (CFUN=0 -> EGCMD=53 -> CFUN=1,1)\x1b[0m')
+		a.line(mut sb, ' \x1b[2m[b] read BPI (CFUN=0 -> EGCMD=53 -> CFUN=1,1)\x1b[0m')
 	}
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 15
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_tail_log(mut sb, a.log_lines, 15, true)
 }
 
 fn (mut a App) handle_ant_tuner_key(k int) {
 	match k {
-		key_esc, `q` {
-			a.view = .menu
-		}
-		key_up, `k`, key_down, `j` {
-			a.tuner.field = 1 - a.tuner.field
-		}
-		key_left, `h` {
+		key_esc, `q` { a.view = .menu }
+		key_up, `k`, key_down, `j` { a.tuner.field = 1 - a.tuner.field }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
 			if a.tuner.field == 0 {
 				a.tuner.dat_on = !a.tuner.dat_on
 			} else {
-				a.tuner.dat_idx = if a.tuner.dat_idx > 0 { a.tuner.dat_idx - 1 } else { 15 }
-			}
-		}
-		key_right, `l` {
-			if a.tuner.field == 0 {
-				a.tuner.dat_on = !a.tuner.dat_on
-			} else {
-				a.tuner.dat_idx = (a.tuner.dat_idx + 1) % 16
+				a.tuner.dat_idx = wrap_idx(a.tuner.dat_idx, d, 16)
 			}
 		}
 		`y`, `Y`, key_enter {
@@ -3392,33 +3231,27 @@ fn (mut a App) handle_ant_tuner_key(k int) {
 			a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
 			a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 		}
-		`b`, `B` {
-			a.run_bpi_read()
-		}
+		`b`, `B` { a.run_bpi_read() }
 		else {}
 	}
 }
 
 fn (mut a App) poll_thermal() {
 	r := a.modem.send('AT+ETHERMAL?', 1000, false)
-	if r.lines.len > 0 {
-		a.tx_thermal = r.lines[0]
-	} else {
-		a.tx_thermal = ok_err(r.ok)
-	}
+	a.tx_thermal = if r.lines.len > 0 { r.lines[0] } else { ok_err(r.ok) }
 }
 
-fn (mut a App) gsm_cmd() string {
+fn (a App) gsm_cmd() string {
 	p := gsm_presets[a.gsm_idx]
 	return 'AT+ERFTX=2,1,${p.ch},4100,${p.band},${a.gsm_tsc},${a.gsm_pcl},${a.gsm_pat}'
 }
 
-fn (mut a App) lte_cmd() string {
+fn (a App) lte_cmd() string {
 	p := lte_presets[a.lte_idx]
 	return 'AT+ERFTX=6,0,2,${p.band},3,${p.freq},${p.is_fdd},0,0,0,1,0,${a.lte_power}'
 }
 
-fn (mut a App) nr_cmd() string {
+fn (a App) nr_cmd() string {
 	p := nr_presets[a.nr_idx]
 	return 'AT+EGMC=1,"NrForcedTx",2,${p.band},${p.freq},${a.nr_power}'
 }
@@ -3439,36 +3272,21 @@ fn (mut a App) render_gsm_tx(mut sb strings.Builder) {
 	a.hr(mut sb)
 
 	pcl_note := if a.gsm_pcl == p.pcl_max { 'min pwr' } else { 'higher PCL = lower pwr' }
-	rows_txt := [
+	rows := [
 		' band    : < ${p.label} >',
 		' pcl     : < ${a.gsm_pcl} >  (${p.pcl_min}..${p.pcl_max}, ${pcl_note})',
 		' tsc     : < ${a.gsm_tsc} >  (0..7)',
 		' pattern : < ${a.gsm_pat} >  (0..6)',
 	]
-	for i, txt in rows_txt {
-		hl := (!active && a.gsm_field == i) || (active && i == 1)
-		if hl {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
-
+	a.draw_fields(mut sb, rows, if active { 1 } else { a.gsm_field })
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.gsm_cmd()}\x1b[0m')
-	if !active {
-		a.line(mut sb, ' \x1b[1mSafety:\x1b[0m Airplane Mode ON first. Press [y] to start.')
+	if active {
+		a.line(mut sb, ' [s/esc] stop (AT+ERFTX=2,0) & reset')
 	} else {
-		a.line(mut sb, ' Press [s] or [esc] to stop (AT+ERFTX=2,0) & reset.')
+		a.line(mut sb, ' \x1b[1mSafety:\x1b[0m Airplane Mode ON first; [y] start')
 	}
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 15
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_tail_log(mut sb, a.log_lines, 15, true)
 }
 
 fn (mut a App) render_tx(mut sb strings.Builder, is_nr bool) {
@@ -3490,37 +3308,20 @@ fn (mut a App) render_tx(mut sb strings.Builder, is_nr bool) {
 	a.line(mut sb, ' state   : ${state_s}${th_s}')
 	a.hr(mut sb)
 
-	f0 := ' band    : < ${preset.label} >'
-	f1 := ' power   : < ${pwr} dBm >  (range -50..0)'
-	if !active && a.tx_field == 0 {
-		sb.write_string(' \x1b[7m${pad_right(f0, a.cols - 2)}\x1b[0m\r\n')
-	} else {
-		a.line(mut sb, f0)
-	}
-	if (!active && a.tx_field == 1) || active {
-		sb.write_string(' \x1b[7m${pad_right(f1, a.cols - 2)}\x1b[0m\r\n')
-	} else {
-		a.line(mut sb, f1)
-	}
-
+	rows := [
+		' band    : < ${preset.label} >',
+		' power   : < ${pwr} dBm >  (range -50..0)',
+	]
+	a.draw_fields(mut sb, rows, if active { 1 } else { a.tx_field })
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${cmd}\x1b[0m')
-	if !active {
-		a.line(mut sb, '')
-		a.line(mut sb, ' \x1b[1mSafety:\x1b[0m enable Airplane Mode first. Keep power low.')
-		a.line(mut sb, ' Press [y] to run EFUN=0 + CW TX.')
+	a.line(mut sb, '')
+	if active {
+		a.line(mut sb, ' [s/esc] stop TX & reset modem')
 	} else {
-		a.line(mut sb, '')
-		a.line(mut sb, ' Press [s] or [esc] to stop TX and reset modem.')
+		a.line(mut sb, ' \x1b[1mSafety:\x1b[0m Airplane Mode ON; low power; [y] EFUN=0 + TX')
 	}
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 14
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.draw_tail_log(mut sb, a.log_lines, 14, true)
 }
 
 fn (mut a App) render_digrf(mut sb strings.Builder) {
@@ -3537,38 +3338,50 @@ fn (mut a App) render_digrf(mut sb strings.Builder) {
 	}
 }
 
+fn (mut a App) handle_digrf_key(k int) {
+	if a.tx_active == .digrf {
+		if k == `s` || k == key_esc || k == `q` {
+			a.stop_active_tx(true)
+		}
+		return
+	}
+	match k {
+		`y`, `Y` {
+			a.log_lines = []string{}
+			r0 := a.modem.send('AT+EFUN=0', 2000, false)
+			a.log_lines << '> AT+EFUN=0 -> ${ok_err(r0.ok)}'
+			r1 := a.modem.send('AT+EGCMD=4896,1,"04"', 2000, false)
+			a.log_lines << '> AT+EGCMD=4896,1,"04" -> ${ok_err(r1.ok)}'
+			for l in r1.lines {
+				a.log_lines << '  ${l}'
+			}
+			if r1.ok {
+				a.tx_active = .digrf
+			}
+		}
+		key_esc, `q` { a.view = .menu }
+		else {}
+	}
+}
+
 fn (a App) filtered_dhl_presets() []string {
 	if a.dhl.cat_i == 0 {
 		return dhl_presets
 	}
 	mut out := []string{}
 	for s in dhl_presets {
-		match a.dhl.cat_i {
-			1 {
-				if s.contains('RX_') || s.contains('RXDFE_') || s.contains('IQ_CAPTURE') {
-					out << s
-				}
-			}
-			2 {
-				if s.contains('SNIFFER') {
-					out << s
-				}
-			}
-			3 {
-				if s.contains('TPC_') || s.contains('TXPWR_') {
-					out << s
-				}
-			}
-			4 {
-				if s.contains('TXDFE_') {
-					out << s
-				}
-			}
+		hit := match a.dhl.cat_i {
+			1 { s.contains('RX_') || s.contains('RXDFE_') || s.contains('IQ_CAPTURE') }
+			2 { s.contains('SNIFFER') }
+			3 { s.contains('TPC_') || s.contains('TXPWR_') }
+			4 { s.contains('TXDFE_') }
 			else {
-				if s.contains('CTRL_') || s.contains('RRM_') || s.contains('RFD_') || s.contains('TX_') || s.contains('CS_') || s.contains('LPATH_') {
-					out << s
-				}
+				s.contains('CTRL_') || s.contains('RRM_') || s.contains('RFD_')
+					|| s.contains('TX_') || s.contains('CS_') || s.contains('LPATH_')
 			}
+		}
+		if hit {
+			out << s
 		}
 	}
 	return if out.len > 0 { out } else { dhl_presets }
@@ -3589,31 +3402,16 @@ fn (mut a App) render_dhl_inject(mut sb strings.Builder) {
 	}
 	a.line(mut sb, ' \x1b[1mDHL / NL1 Inject\x1b[0m  cat: [${dhl_cats[a.dhl.cat_i]}]  (${a.dhl.preset_i + 1}/${list.len})')
 	a.hr(mut sb)
-
-	rows_txt := [
+	rows := [
 		' preset   : < ${list[a.dhl.preset_i]} >',
 		' string   : ${a.dhl.custom_str}_',
 		' arg/val  : ${a.dhl.arg_str}_',
 	]
-	for i, txt in rows_txt {
-		if i == a.dhl.field {
-			sb.write_string(' \x1b[7m${pad_right(txt, a.cols - 2)}\x1b[0m\r\n')
-		} else {
-			a.line(mut sb, txt)
-		}
-	}
-
+	a.draw_fields(mut sb, rows, a.dhl.field)
 	a.hr(mut sb)
 	a.line(mut sb, ' \x1b[2mcmd: ${a.dhl_inject_cmd()}\x1b[0m')
-	a.line(mut sb, ' \x1b[2m(on preset row) [o] query  [d] ondemand dump  [w] save\x1b[0m')
-	if a.log_lines.len > 0 {
-		a.hr(mut sb)
-		max_l := a.rows - 14
-		start := if max_l > 0 && a.log_lines.len > max_l { a.log_lines.len - max_l } else { 0 }
-		for i := start; i < a.log_lines.len; i++ {
-			a.line(mut sb, ' ${a.log_lines[i]}')
-		}
-	}
+	a.line(mut sb, ' \x1b[2m(preset row) [o] query  [d] dump  [w] save\x1b[0m')
+	a.draw_tail_log(mut sb, a.log_lines, 14, true)
 }
 
 fn (mut a App) handle_dhl_inject_key(k int) {
@@ -3621,84 +3419,49 @@ fn (mut a App) handle_dhl_inject_key(k int) {
 	match k {
 		key_esc {
 			a.view = .menu
+			return
 		}
 		key_tab {
-			a.dhl.cat_i = (a.dhl.cat_i + 1) % dhl_cats.len
+			a.dhl.cat_i = wrap_idx(a.dhl.cat_i, 1, dhl_cats.len)
 			a.dhl.preset_i = 0
 			new_list := a.filtered_dhl_presets()
 			a.dhl.custom_str = new_list[0]
+			return
 		}
 		key_up {
-			a.dhl.field = if a.dhl.field > 0 { a.dhl.field - 1 } else { 2 }
+			a.dhl.field = wrap_idx(a.dhl.field, -1, 3)
+			return
 		}
 		key_down {
-			a.dhl.field = (a.dhl.field + 1) % 3
-		}
-		key_left {
-			if a.dhl.field == 0 {
-				a.dhl.preset_i = if a.dhl.preset_i > 0 { a.dhl.preset_i - 1 } else { list.len - 1 }
-				a.dhl.custom_str = list[a.dhl.preset_i]
-			}
-		}
-		key_right {
-			if a.dhl.field == 0 {
-				a.dhl.preset_i = (a.dhl.preset_i + 1) % list.len
-				a.dhl.custom_str = list[a.dhl.preset_i]
-			}
-		}
-		key_backspace {
-			if a.dhl.field == 1 && a.dhl.custom_str.len > 0 {
-				a.dhl.custom_str = a.dhl.custom_str[..a.dhl.custom_str.len - 1]
-			} else if a.dhl.field == 2 && a.dhl.arg_str.len > 0 {
-				a.dhl.arg_str = a.dhl.arg_str[..a.dhl.arg_str.len - 1]
-			}
+			a.dhl.field = wrap_idx(a.dhl.field, 1, 3)
+			return
 		}
 		key_enter {
 			a.log_send(a.dhl_inject_cmd(), 2000)
+			return
 		}
-		`y`, `Y` {
-			if a.dhl.field == 0 {
-				a.log_send(a.dhl_inject_cmd(), 2000)
-			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
-				a.dhl.custom_str += u8(k).ascii_str()
-			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
-				a.dhl.arg_str += u8(k).ascii_str()
-			}
+		else {}
+	}
+	if a.dhl.field == 1 {
+		a.dhl.custom_str = edit_text(a.dhl.custom_str, k, 64, false)
+		return
+	}
+	if a.dhl.field == 2 {
+		a.dhl.arg_str = edit_text(a.dhl.arg_str, k, 24, false)
+		return
+	}
+	match k {
+		key_left, key_right {
+			d := if k == key_left { -1 } else { 1 }
+			a.dhl.preset_i = wrap_idx(a.dhl.preset_i, d, list.len)
+			a.dhl.custom_str = list[a.dhl.preset_i]
 		}
-		`o`, `O` {
-			if a.dhl.field == 0 {
-				a.log_send('AT+EGMC=0,"dhl_inject_string"', 1500)
-			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
-				a.dhl.custom_str += u8(k).ascii_str()
-			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
-				a.dhl.arg_str += u8(k).ascii_str()
-			}
-		}
-		`d`, `D` {
-			if a.dhl.field == 0 {
-				a.log_send('AT+EGMC=1,"dhl_ondemand_dump",1', 2000)
-			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
-				a.dhl.custom_str += u8(k).ascii_str()
-			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
-				a.dhl.arg_str += u8(k).ascii_str()
-			}
-		}
-		`w`, `W` {
-			if a.dhl.field == 0 {
-				a.export_lines('dhl_inject', a.log_lines)
-			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
-				a.dhl.custom_str += u8(k).ascii_str()
-			} else if a.dhl.field == 2 && a.dhl.arg_str.len < 24 {
-				a.dhl.arg_str += u8(k).ascii_str()
-			}
-		}
-		else {
-			if a.dhl.field == 1 && k >= 32 && k <= 126 && a.dhl.custom_str.len < 64 {
-				a.dhl.custom_str += u8(k).ascii_str()
-			} else if a.dhl.field == 2 && k >= 32 && k <= 126 && a.dhl.arg_str.len < 24 {
-				a.dhl.arg_str += u8(k).ascii_str()
-			}
-		}
+		`y`, `Y` { a.log_send(a.dhl_inject_cmd(), 2000) }
+		`o`, `O` { a.log_send('AT+EGMC=0,"dhl_inject_string"', 1500) }
+		`d`, `D` { a.log_send('AT+EGMC=1,"dhl_ondemand_dump",1', 2000) }
+		`w`, `W` { a.export_lines('dhl_inject', a.log_lines) }
+		`q` { a.view = .menu }
+		else {}
 	}
 }
 
@@ -3715,18 +3478,70 @@ fn (mut a App) render_console(mut sb strings.Builder) {
 		'enter send  up/down history  tab urc:${urc_s}  esc menu'
 	}
 	a.draw_chrome(mut sb, subtitle, footer)
-
-	max_log := a.rows - 6
-	start := if max_log > 0 && a.con_log.len > max_log { a.con_log.len - max_log } else { 0 }
-	for i := start; i < a.con_log.len; i++ {
-		a.line(mut sb, ' ${a.con_log[i]}')
-	}
-
-	prompt_row := a.rows - 2
-	sb.write_string('\x1b[${prompt_row};1H')
+	a.draw_tail_log(mut sb, a.con_log, 6, false)
+	sb.write_string('\x1b[${a.rows - 2};1H')
 	a.hr(mut sb)
 	sb.write_string('\x1b[${a.rows - 1};1H')
 	sb.write_string(clip(' at> ${a.con_input}_', a.cols))
+}
+
+fn (mut a App) handle_console_key(k int) {
+	match k {
+		key_esc {
+			if a.modem.platform == .qcom {
+				a.running = false
+			} else {
+				a.view = .menu
+			}
+		}
+		key_tab {
+			if a.modem.platform == .qcom && a.modem.ports.len > 1 {
+				next := wrap_idx(a.modem.port_idx, 1, a.modem.ports.len)
+				if a.modem.open_port(next) {
+					a.con_log << 'port -> ${a.modem.port_name()}'
+					a.status_msg = 'port ${a.modem.port_name()}'
+				} else {
+					a.status_msg = 'open fail ${a.modem.port_name()}'
+				}
+			} else {
+				a.con_urc = !a.con_urc
+			}
+		}
+		21 { a.con_urc = !a.con_urc }
+		key_up {
+			if a.con_hist.len > 0 && a.con_hist_i > 0 {
+				a.con_hist_i--
+				a.con_input = a.con_hist[a.con_hist_i]
+			}
+		}
+		key_down {
+			if a.con_hist_i < a.con_hist.len - 1 {
+				a.con_hist_i++
+				a.con_input = a.con_hist[a.con_hist_i]
+			} else {
+				a.con_hist_i = a.con_hist.len
+				a.con_input = ''
+			}
+		}
+		key_enter {
+			cmd := a.con_input.trim_space()
+			if cmd.len > 0 {
+				a.con_hist << cmd
+				a.con_hist_i = a.con_hist.len
+				a.con_input = ''
+				r := a.modem.send(cmd, 2500, a.con_urc)
+				st := cmd_status(r.ok, r.timed_out)
+				a.con_log << '> ${cmd}  [${st} ${r.elapsed}ms]'
+				for l in r.lines {
+					a.con_log << '  ${l}'
+				}
+				if r.err_msg.len > 0 {
+					a.con_log << '  ! ${r.err_msg}'
+				}
+			}
+		}
+		else { a.con_input = edit_text(a.con_input, k, 120, false) }
+	}
 }
 
 fn (mut a App) render_reset(mut sb strings.Builder) {
@@ -3734,9 +3549,20 @@ fn (mut a App) render_reset(mut sb strings.Builder) {
 	a.line(mut sb, ' \x1b[1mReset modem via AT+CFUN=1,1?\x1b[0m')
 	a.hr(mut sb)
 	a.line(mut sb, ' Target port : ${a.modem.port_path()}')
-	a.line(mut sb, ' Cellular link restarts for ~5 seconds.')
-	a.line(mut sb, '')
-	a.line(mut sb, ' Press [y] to reset, [n] or [esc] to cancel.')
+	a.line(mut sb, ' Cellular link restarts (~5s).')
+}
+
+fn (mut a App) handle_reset_key(k int) {
+	match k {
+		`y`, `Y` {
+			a.modem.send('AT+CFUN=1,1', 2500, false)
+			a.modem.close()
+			a.status_msg = 'AT+CFUN=1,1 sent'
+			a.view = .menu
+		}
+		`n`, `N`, key_esc, `q` { a.view = .menu }
+		else {}
+	}
 }
 
 fn (mut a App) render() {
@@ -3795,8 +3621,7 @@ fn (mut a App) stop_active_tx(reset_md bool) {
 	a.tx_active = .idle
 	if reset_md {
 		r := a.modem.send('AT+CFUN=1,1', 2500, false)
-		st := if r.ok { 'OK' } else { 'sent' }
-		a.log_lines << '> AT+CFUN=1,1 -> ${st}'
+		a.log_lines << '> AT+CFUN=1,1 -> ${if r.ok { 'OK' } else { 'sent' }}'
 	}
 }
 
@@ -3821,12 +3646,8 @@ fn (mut a App) sample_rf() {
 			a.rf_max = pt
 			a.rf_has_mm = true
 		} else {
-			if pt < a.rf_min {
-				a.rf_min = pt
-			}
-			if pt > a.rf_max {
-				a.rf_max = pt
-			}
+			a.rf_min = min_i(a.rf_min, pt)
+			a.rf_max = max_i(a.rf_max, pt)
 		}
 	}
 	a.rf_hist << pt
@@ -3915,34 +3736,25 @@ fn (mut a App) refresh_band_5g() {
 	for l in r2.lines {
 		a.b5_info << l
 		if l.starts_with('+ECASW:') {
-			val := l.all_after('+ECASW:').trim_space()
-			a.b5_ca_on = if val == '1' { 1 } else { 0 }
+			a.b5_ca_on = if l.all_after('+ECASW:').trim_space() == '1' { 1 } else { 0 }
 		}
 	}
 	r_hp := a.modem.send('AT+ESBP=7,"SBP_HPUE"', 1200, false)
 	for l in r_hp.lines {
 		a.b5_info << l
 		if l.starts_with('+ESBP:') {
-			val := l.all_after('+ESBP:').trim_space()
-			a.b5_hpue = if val == '1' { 1 } else { 0 }
+			a.b5_hpue = if l.all_after('+ESBP:').trim_space() == '1' { 1 } else { 0 }
 		}
 	}
 	r_ts := a.modem.send('AT+ETESTSIM?', 1200, false)
 	for l in r_ts.lines {
 		a.b5_info << l
 		if l.starts_with('+ETESTSIM:') {
-			val := l.all_after('+ETESTSIM:').trim_space()
-			a.b5_testsim = if val == '1' { 1 } else { 0 }
+			a.b5_testsim = if l.all_after('+ETESTSIM:').trim_space() == '1' { 1 } else { 0 }
 		}
 	}
-	r3 := a.modem.send('AT+EPBSE?', 1200, false)
-	for l in r3.lines {
-		a.b5_info << l
-	}
-	r4 := a.modem.send('AT+EPBSEH?', 1200, false)
-	for l in r4.lines {
-		a.b5_info << l
-	}
+	a.b5_info << a.modem.send('AT+EPBSE?', 1200, false).lines
+	a.b5_info << a.modem.send('AT+EPBSEH?', 1200, false).lines
 }
 
 fn (mut a App) run_probe_view() {
@@ -3966,7 +3778,7 @@ fn (mut a App) run_probe_view() {
 		'AT+ECSQ',
 		'AT+CSQ',
 	]
-	out, _ := a.run_cmd_batch(cmds, 1500)
+	out, _ := a.exec_batch(cmds, 1500, false)
 	a.log_lines = out
 }
 
@@ -3975,7 +3787,7 @@ fn (mut a App) run_mipi_scan() {
 	a.mipi_devs = []MipiDevice{}
 	a.mipi_sel = 0
 	a.mipi_done = false
-	a.mipi_progress = 'entering non-signaling mode (CFUN=0, EGCMD=53)...'
+	a.mipi_progress = 'entering offline mode (CFUN=0, EGCMD=53)...'
 	a.render()
 
 	a.modem.send('AT+CFUN=0', 2500, false)
@@ -4016,18 +3828,14 @@ fn (mut a App) run_mipi_scan() {
 		}
 	}
 
-	a.mipi_progress = if aborted {
-		'aborted; resetting modem (CFUN=1,1)...'
-	} else {
-		'scan complete (${a.mipi_devs.len} found); resetting modem...'
-	}
+	a.mipi_progress = if aborted { 'aborting; reset...' } else { 'done (${a.mipi_devs.len}); reset...' }
 	a.render()
 	a.modem.send('AT+CFUN=1,1', 2500, false)
 	a.mipi_done = true
 	a.mipi_progress = if aborted {
-		'aborted (${a.mipi_devs.len} found, modem reset sent)'
+		'aborted (${a.mipi_devs.len}, reset sent)'
 	} else {
-		'done (${a.mipi_devs.len} found, modem reset sent)'
+		'done (${a.mipi_devs.len}, reset sent)'
 	}
 }
 
@@ -4039,18 +3847,14 @@ fn (mut a App) run_mipi_dump(dev MipiDevice, ext bool) {
 	a.mipi_dump_page = 0
 	a.mipi_dump_regs = []int{len: count, init: -1}
 	a.view = .mipi_dump
-	a.status_msg = if ext {
-		'reading EXT 0x00..0xFF (esc to abort)...'
-	} else {
-		'reading 0x00..0x1F (CFUN=0 -> EGCMD=53)...'
-	}
+	a.status_msg = if ext { 'reading EXT 0x00..0xFF...' } else { 'reading STD 0x00..0x1F...' }
 	a.render()
 
 	a.modem.send('AT+CFUN=0', 2500, false)
 	a.modem.send('AT+EGCMD=53', 1500, false)
 	mut aborted := false
 	for reg := 0; reg < count; reg++ {
-		if ext && reg % 8 == 0 {
+		if reg % 8 == 0 {
 			k := C.ms_stdin_read_key(1)
 			if k == key_esc || k == key_ctrl_c || k == `q` {
 				aborted = true
@@ -4064,7 +3868,7 @@ fn (mut a App) run_mipi_dump(dev MipiDevice, ext bool) {
 		if reg % 8 == 7 {
 			if ext {
 				a.mipi_dump_page = reg / 32
-				a.status_msg = 'reading EXT 0x${reg:02X}/0xFF (esc to abort)...'
+				a.status_msg = 'reading EXT 0x${reg:02X}/0xFF...'
 			}
 			a.render()
 		}
@@ -4073,623 +3877,17 @@ fn (mut a App) run_mipi_dump(dev MipiDevice, ext bool) {
 	if ext {
 		a.mipi_dump_page = 0
 	}
-	a.status_msg = if aborted {
-		'dump aborted (modem reset sent)'
-	} else {
-		'dump complete (modem reset sent)'
-	}
+	a.status_msg = if aborted { 'dump aborted (reset sent)' } else { 'dump ok (reset sent)' }
 }
 
 fn (mut a App) switch_port() {
-	next := (a.modem.port_idx + 1) % a.modem.ports.len
-	a.modem.port_idx = next
+	if a.modem.ports.len == 0 {
+		a.status_msg = 'no ports'
+		return
+	}
+	a.modem.port_idx = wrap_idx(a.modem.port_idx, 1, a.modem.ports.len)
 	a.sup = a.modem.probe()
-	a.status_msg = 'switched to ${a.modem.port_name()}'
-}
-
-fn (mut a App) handle_key(k int) {
-	if k == key_none {
-		return
-	}
-	a.status_msg = ''
-
-	if k == key_ctrl_c {
-		a.stop_active_tx(true)
-		a.running = false
-		return
-	}
-
-	match a.view {
-		.preflight {
-			match k {
-				key_enter, ` ` { a.view = .menu }
-				key_tab { a.switch_port() }
-				`r` { a.sup = a.modem.probe() }
-				`q`, key_esc { a.running = false }
-				else {}
-			}
-		}
-		.menu {
-			match k {
-				key_up, `k` {
-					a.menu_idx = if a.menu_idx > 0 { a.menu_idx - 1 } else { menu_items.len - 1 }
-				}
-				key_down, `j` {
-					a.menu_idx = (a.menu_idx + 1) % menu_items.len
-				}
-				key_tab {
-					a.switch_port()
-				}
-				key_enter {
-					a.log_lines = []string{}
-					match a.menu_idx {
-						0 {
-							a.rf_paused = false
-							a.rf_has_mm = false
-							a.rf_hist = []int{}
-							a.view = .rf_live
-							a.sample_rf()
-						}
-						1 {
-							a.run_diag_tab(0, false)
-						}
-						2 {
-							a.view = .rf_scan
-							a.run_rf_scan(0)
-						}
-						3 {
-							a.cl_field = 0
-							a.view = .chlock
-							a.refresh_chlock()
-						}
-						4 {
-							a.net.field = 0
-							a.view = .net_ctrl
-							a.refresh_net_ctrl()
-						}
-						5 {
-							a.ant_field = 0
-							a.view = .antenna
-							a.refresh_antenna()
-						}
-						6 {
-							a.ftx.field = 0
-							a.view = .force_tx
-						}
-						7 {
-							a.b5_field = 0
-							a.view = .band_5g
-							a.refresh_band_5g()
-						}
-						8 {
-							a.egmc.field = 0
-							a.view = .egmc_ctrl
-						}
-						9 {
-							a.view = .ims_pdn
-							a.load_ims_pdn(0)
-						}
-						10 {
-							a.sbp.field = 0
-							a.view = .sbp_sim
-							a.load_sbp_sim(0)
-						}
-						11 {
-							a.pwr.field = 0
-							a.view = .pwr_misc
-							a.refresh_pwr_misc()
-						}
-						12 {
-							a.tpc.field = 0
-							a.view = .tpc_ctrl
-						}
-						13 {
-							a.iqs.field = 0
-							a.view = .iq_sniffer
-						}
-						14 {
-							a.run_probe_view()
-						}
-						15 {
-							a.view = .mipi_cfg
-						}
-						16 {
-							a.tuner.field = 0
-							a.view = .ant_tuner
-						}
-						17 {
-							a.gsm_field = 0
-							a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
-							a.view = .gsm_tx
-							a.poll_thermal()
-						}
-						18 {
-							a.tx_field = 0
-							a.view = .lte_tx
-							a.poll_thermal()
-						}
-						19 {
-							a.tx_field = 0
-							a.view = .nr_tx
-							a.poll_thermal()
-						}
-						20 {
-							a.view = .digrf
-						}
-						21 {
-							a.dhl.field = 0
-							a.view = .dhl_inject
-						}
-						22 {
-							a.view = .console
-						}
-						23 {
-							a.view = .reset_confirm
-						}
-						else {}
-					}
-				}
-				`q`, key_esc {
-					a.running = false
-				}
-				else {}
-			}
-		}
-		.rf_live {
-			match k {
-				` ` {
-					a.rf_paused = !a.rf_paused
-				}
-				key_tab {
-					a.switch_port()
-					a.rf_hist = []int{}
-					a.rf_has_mm = false
-					a.sample_rf()
-				}
-				`r` {
-					a.sample_rf()
-				}
-				key_esc, `q` {
-					a.view = .menu
-				}
-				else {}
-			}
-		}
-		.diag {
-			a.handle_diag_key(k)
-		}
-		.rf_scan {
-			a.handle_rf_scan_key(k)
-		}
-		.chlock {
-			match k {
-				key_esc {
-					a.view = .menu
-				}
-				key_up {
-					a.cl_field = if a.cl_field > 0 { a.cl_field - 1 } else { 4 }
-				}
-				key_down {
-					a.cl_field = (a.cl_field + 1) % 5
-				}
-				key_left {
-					if a.cl_field == 0 {
-						a.cl_rat_i = if a.cl_rat_i > 0 { a.cl_rat_i - 1 } else { chlock_rats.len - 1 }
-					} else if a.cl_field == 1 {
-						a.cl_gsm1900 = 1 - a.cl_gsm1900
-					} else if a.cl_field == 4 {
-						a.cl_mode_i = if a.cl_mode_i > 0 { a.cl_mode_i - 1 } else { chlock_modes.len - 1 }
-					}
-				}
-				key_right {
-					if a.cl_field == 0 {
-						a.cl_rat_i = (a.cl_rat_i + 1) % chlock_rats.len
-					} else if a.cl_field == 1 {
-						a.cl_gsm1900 = 1 - a.cl_gsm1900
-					} else if a.cl_field == 4 {
-						a.cl_mode_i = (a.cl_mode_i + 1) % chlock_modes.len
-					}
-				}
-				key_backspace {
-					if a.cl_field == 2 && a.cl_arfcn.len > 0 {
-						a.cl_arfcn = a.cl_arfcn[..a.cl_arfcn.len - 1]
-					} else if a.cl_field == 3 && a.cl_pci.len > 0 {
-						a.cl_pci = a.cl_pci[..a.cl_pci.len - 1]
-					}
-				}
-				`y`, `Y`, key_enter {
-					cmd := a.chlock_cmd()
-					r := a.modem.send(cmd, 2000, false)
-					a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
-					for l in r.lines {
-						a.log_lines << '  ${l}'
-					}
-					a.refresh_chlock()
-				}
-				`u`, `U` {
-					r := a.modem.send('AT+EMMCHLCK=0', 2000, false)
-					a.log_lines << '> AT+EMMCHLCK=0 -> ${ok_err(r.ok)}'
-					a.refresh_chlock()
-				}
-				`r`, `R` {
-					r := a.modem.send('AT+CFUN=1,1', 2500, false)
-					st := if r.ok { 'OK' } else { 'sent' }
-					a.log_lines << '> AT+CFUN=1,1 -> ${st}'
-				}
-				else {
-					if k >= `0` && k <= `9` {
-						ch := u8(k).ascii_str()
-						if a.cl_field == 2 && a.cl_arfcn.len < 8 {
-							a.cl_arfcn += ch
-						} else if a.cl_field == 3 && a.cl_pci.len < 4 {
-							a.cl_pci += ch
-						}
-					}
-				}
-			}
-		}
-		.net_ctrl {
-			a.handle_net_ctrl_key(k)
-		}
-		.antenna {
-			match k {
-				key_up, `k` {
-					a.ant_field = if a.ant_field > 0 { a.ant_field - 1 } else { 3 }
-				}
-				key_down, `j` {
-					a.ant_field = (a.ant_field + 1) % 4
-				}
-				key_left, `h` {
-					if a.ant_field == 0 {
-						a.ant_target = 1 - a.ant_target
-						a.refresh_antenna()
-					} else if a.ant_field == 1 {
-						a.ant_force = !a.ant_force
-					} else if a.ant_field == 2 {
-						a.ant_2rx_i = if a.ant_2rx_i > 0 { a.ant_2rx_i - 1 } else { ant_2rx_masks.len - 1 }
-					} else {
-						a.ant_4rx_i = if a.ant_4rx_i > 0 { a.ant_4rx_i - 1 } else { ant_4rx_masks.len - 1 }
-					}
-				}
-				key_right, `l` {
-					if a.ant_field == 0 {
-						a.ant_target = 1 - a.ant_target
-						a.refresh_antenna()
-					} else if a.ant_field == 1 {
-						a.ant_force = !a.ant_force
-					} else if a.ant_field == 2 {
-						a.ant_2rx_i = (a.ant_2rx_i + 1) % ant_2rx_masks.len
-					} else {
-						a.ant_4rx_i = (a.ant_4rx_i + 1) % ant_4rx_masks.len
-					}
-				}
-				key_enter {
-					cmd := a.ant_cmd()
-					r := a.modem.send(cmd, 2000, false)
-					a.log_lines << '> ${cmd} -> ${ok_err(r.ok)}'
-					a.refresh_antenna()
-				}
-				`s`, `S` {
-					a.sample_ant_rssi()
-					a.log_lines << '> rx_rssi -> ${a.ant_rssi}'
-				}
-				`r` {
-					a.refresh_antenna()
-				}
-				key_esc, `q` {
-					a.view = .menu
-				}
-				else {}
-			}
-		}
-		.force_tx {
-			a.handle_force_tx_key(k)
-		}
-		.band_5g {
-			match k {
-				key_up, `k` {
-					a.b5_field = if a.b5_field > 0 { a.b5_field - 1 } else { 3 }
-				}
-				key_down, `j` {
-					a.b5_field = (a.b5_field + 1) % 4
-				}
-				key_left, `h` {
-					if a.b5_field == 0 {
-						a.b5_opt_i = if a.b5_opt_i > 0 { a.b5_opt_i - 1 } else { opt_5g_modes.len - 1 }
-					} else if a.b5_field == 1 {
-						a.b5_ca_on = 1 - a.b5_ca_on
-					} else if a.b5_field == 2 {
-						a.b5_hpue = 1 - a.b5_hpue
-					} else {
-						a.b5_testsim = 1 - a.b5_testsim
-					}
-				}
-				key_right, `l` {
-					if a.b5_field == 0 {
-						a.b5_opt_i = (a.b5_opt_i + 1) % opt_5g_modes.len
-					} else if a.b5_field == 1 {
-						a.b5_ca_on = 1 - a.b5_ca_on
-					} else if a.b5_field == 2 {
-						a.b5_hpue = 1 - a.b5_hpue
-					} else {
-						a.b5_testsim = 1 - a.b5_testsim
-					}
-				}
-				key_enter {
-					if a.b5_field == 0 {
-						cmd := 'AT+E5GOPT=${opt_5g_modes[a.b5_opt_i][0]}'
-						r := a.modem.send(cmd, 2000, false)
-						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
-					} else if a.b5_field == 1 {
-						cmd := 'AT+ECASW=${a.b5_ca_on}'
-						r := a.modem.send(cmd, 2000, false)
-						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
-					} else if a.b5_field == 2 {
-						cmd := 'AT+ESBP=5,"SBP_HPUE",${a.b5_hpue}'
-						r := a.modem.send(cmd, 2000, false)
-						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
-					} else {
-						cmd := 'AT+ETESTSIM=${a.b5_testsim}'
-						r := a.modem.send(cmd, 2000, false)
-						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
-					}
-					a.refresh_band_5g()
-				}
-				`r` {
-					a.refresh_band_5g()
-				}
-				`b`, `B` {
-					a.view = .band_select
-					a.load_band_select()
-				}
-				`m`, `M` {
-					a.mimo.field = 0
-					a.view = .rx_mimo
-					a.refresh_rx_mimo()
-				}
-				key_esc, `q` {
-					a.view = .menu
-				}
-				else {}
-			}
-		}
-		.band_select {
-			a.handle_band_select_key(k)
-		}
-		.rx_mimo {
-			a.handle_rx_mimo_key(k)
-		}
-		.egmc_ctrl {
-			a.handle_egmc_ctrl_key(k)
-		}
-		.ims_pdn {
-			a.handle_ims_pdn_key(k)
-		}
-		.sbp_sim {
-			a.handle_sbp_sim_key(k)
-		}
-		.pwr_misc {
-			a.handle_pwr_misc_key(k)
-		}
-		.tpc_ctrl {
-			a.handle_tpc_ctrl_key(k)
-		}
-		.iq_sniffer {
-			a.handle_iq_sniffer_key(k)
-		}
-		.probe {
-			match k {
-				`r` { a.run_probe_view() }
-				`w`, `W` { a.export_lines('probe', a.log_lines) }
-				key_esc, `q` { a.view = .menu }
-				else {}
-			}
-		}
-		.mipi_cfg {
-			match k {
-				key_left, `h` {
-					if a.mipi_max_port > 0 {
-						a.mipi_max_port--
-					}
-				}
-				key_right, `l` {
-					if a.mipi_max_port < 3 {
-						a.mipi_max_port++
-					}
-				}
-				`y`, `Y` {
-					a.run_mipi_scan()
-				}
-				key_esc, `q`, `n` {
-					a.view = .menu
-				}
-				else {}
-			}
-		}
-		.mipi_run {
-			match k {
-				key_up, `k` {
-					if a.mipi_devs.len > 0 {
-						a.mipi_sel = if a.mipi_sel > 0 { a.mipi_sel - 1 } else { a.mipi_devs.len - 1 }
-					}
-				}
-				key_down, `j` {
-					if a.mipi_devs.len > 0 {
-						a.mipi_sel = (a.mipi_sel + 1) % a.mipi_devs.len
-					}
-				}
-				`d`, `D` {
-					if a.mipi_done && a.mipi_devs.len > 0 && a.mipi_sel < a.mipi_devs.len {
-						a.run_mipi_dump(a.mipi_devs[a.mipi_sel], false)
-					}
-				}
-				`r` {
-					a.run_mipi_scan()
-				}
-				key_esc, `q` {
-					a.view = .menu
-				}
-				else {}
-			}
-		}
-		.mipi_dump {
-			match k {
-				key_esc, `q` {
-					a.view = .mipi_run
-				}
-				`e`, `E` {
-					if !a.mipi_dump_ext {
-						a.run_mipi_dump(a.mipi_dump_dev, true)
-					}
-				}
-				`s`, `S` {
-					if a.mipi_dump_ext {
-						a.run_mipi_dump(a.mipi_dump_dev, false)
-					}
-				}
-				`w`, `W` {
-					tag := 'mipi_p${a.mipi_dump_dev.port}_u${a.mipi_dump_dev.usid:02x}'
-					a.export_lines(tag, a.format_mipi_dump_export())
-				}
-				key_left, `h` {
-					if a.mipi_dump_ext {
-						a.mipi_dump_page = if a.mipi_dump_page > 0 { a.mipi_dump_page - 1 } else { 7 }
-					}
-				}
-				key_right, `l` {
-					if a.mipi_dump_ext {
-						a.mipi_dump_page = (a.mipi_dump_page + 1) % 8
-					}
-				}
-				else {}
-			}
-		}
-		.ant_tuner {
-			a.handle_ant_tuner_key(k)
-		}
-		.gsm_tx {
-			a.handle_gsm_key(k)
-		}
-		.lte_tx {
-			a.handle_tx_key(k, false)
-		}
-		.nr_tx {
-			a.handle_tx_key(k, true)
-		}
-		.digrf {
-			if a.tx_active == .digrf {
-				if k == `s` || k == key_esc || k == `q` {
-					a.stop_active_tx(true)
-				}
-			} else {
-				match k {
-					`y`, `Y` {
-						a.log_lines = []string{}
-						r0 := a.modem.send('AT+EFUN=0', 2000, false)
-						a.log_lines << '> AT+EFUN=0 -> ${ok_err(r0.ok)}'
-						r1 := a.modem.send('AT+EGCMD=4896,1,"04"', 2000, false)
-						a.log_lines << '> AT+EGCMD=4896,1,"04" -> ${ok_err(r1.ok)}'
-						for l in r1.lines {
-							a.log_lines << '  ${l}'
-						}
-						if r1.ok {
-							a.tx_active = .digrf
-						}
-					}
-					key_esc, `q` {
-						a.view = .menu
-					}
-					else {}
-				}
-			}
-		}
-		.dhl_inject {
-			a.handle_dhl_inject_key(k)
-		}
-		.console {
-			match k {
-				key_esc {
-					if a.modem.platform == .qcom {
-						a.running = false
-					} else {
-						a.view = .menu
-					}
-				}
-				key_tab {
-					if a.modem.platform == .qcom && a.modem.ports.len > 1 {
-						next := (a.modem.port_idx + 1) % a.modem.ports.len
-						if a.modem.open_port(next) {
-							a.con_log << 'port -> ${a.modem.port_name()}'
-							a.status_msg = 'port ${a.modem.port_name()}'
-						} else {
-							a.status_msg = 'open fail ${a.modem.port_name()}'
-						}
-					} else {
-						a.con_urc = !a.con_urc
-					}
-				}
-				21 {
-					a.con_urc = !a.con_urc
-				}
-				key_backspace {
-					if a.con_input.len > 0 {
-						a.con_input = a.con_input[..a.con_input.len - 1]
-					}
-				}
-				key_up {
-					if a.con_hist.len > 0 && a.con_hist_i > 0 {
-						a.con_hist_i--
-						a.con_input = a.con_hist[a.con_hist_i]
-					}
-				}
-				key_down {
-					if a.con_hist_i < a.con_hist.len - 1 {
-						a.con_hist_i++
-						a.con_input = a.con_hist[a.con_hist_i]
-					} else {
-						a.con_hist_i = a.con_hist.len
-						a.con_input = ''
-					}
-				}
-				key_enter {
-					cmd := a.con_input.trim_space()
-					if cmd.len > 0 {
-						a.con_hist << cmd
-						a.con_hist_i = a.con_hist.len
-						a.con_input = ''
-						r := a.modem.send(cmd, 2500, a.con_urc)
-						st := if r.ok { 'OK' } else if r.timed_out { 'TIMEOUT' } else { 'ERR' }
-						a.con_log << '> ${cmd}  [${st} ${r.elapsed}ms]'
-						for l in r.lines {
-							a.con_log << '  ${l}'
-						}
-						if r.err_msg.len > 0 {
-							a.con_log << '  ! ${r.err_msg}'
-						}
-					}
-				}
-				else {
-					if k >= 32 && k <= 126 && a.con_input.len < 120 {
-						a.con_input += u8(k).ascii_str()
-					}
-				}
-			}
-		}
-		.reset_confirm {
-			match k {
-				`y`, `Y` {
-					a.modem.send('AT+CFUN=1,1', 2500, false)
-					a.modem.close()
-					a.status_msg = 'modem reset sent (AT+CFUN=1,1)'
-					a.view = .menu
-				}
-				`n`, `N`, key_esc, `q` {
-					a.view = .menu
-				}
-				else {}
-			}
-		}
-	}
+	a.status_msg = 'port ${a.modem.port_name()}'
 }
 
 fn (mut a App) handle_gsm_key(k int) {
@@ -4714,43 +3912,25 @@ fn (mut a App) handle_gsm_key(k int) {
 				a.poll_thermal()
 				a.log_lines << '> thermal -> ${a.tx_thermal}'
 			}
-			`s`, `S`, key_esc, `q` {
-				a.stop_active_tx(true)
-			}
+			`s`, `S`, key_esc, `q` { a.stop_active_tx(true) }
 			else {}
 		}
 		return
 	}
 
 	match k {
-		key_up, `k` {
-			a.gsm_field = if a.gsm_field > 0 { a.gsm_field - 1 } else { 3 }
-		}
-		key_down, `j` {
-			a.gsm_field = (a.gsm_field + 1) % 4
-		}
-		key_left, `h` {
-			if a.gsm_field == 0 {
-				a.gsm_idx = if a.gsm_idx > 0 { a.gsm_idx - 1 } else { gsm_presets.len - 1 }
-				a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
-			} else if a.gsm_field == 1 && a.gsm_pcl > p.pcl_min {
-				a.gsm_pcl--
-			} else if a.gsm_field == 2 && a.gsm_tsc > 0 {
-				a.gsm_tsc--
-			} else if a.gsm_field == 3 && a.gsm_pat > 0 {
-				a.gsm_pat--
-			}
-		}
-		key_right, `l` {
-			if a.gsm_field == 0 {
-				a.gsm_idx = (a.gsm_idx + 1) % gsm_presets.len
-				a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
-			} else if a.gsm_field == 1 && a.gsm_pcl < p.pcl_max {
-				a.gsm_pcl++
-			} else if a.gsm_field == 2 && a.gsm_tsc < 7 {
-				a.gsm_tsc++
-			} else if a.gsm_field == 3 && a.gsm_pat < 6 {
-				a.gsm_pat++
+		key_up, `k` { a.gsm_field = wrap_idx(a.gsm_field, -1, 4) }
+		key_down, `j` { a.gsm_field = wrap_idx(a.gsm_field, 1, 4) }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
+			match a.gsm_field {
+				0 {
+					a.gsm_idx = wrap_idx(a.gsm_idx, d, gsm_presets.len)
+					a.gsm_pcl = gsm_presets[a.gsm_idx].pcl_max
+				}
+				1 { a.gsm_pcl = clamp_i(a.gsm_pcl + d, p.pcl_min, p.pcl_max) }
+				2 { a.gsm_tsc = clamp_i(a.gsm_tsc + d, 0, 7) }
+				else { a.gsm_pat = clamp_i(a.gsm_pat + d, 0, 6) }
 			}
 		}
 		`t`, `T` {
@@ -4761,8 +3941,7 @@ fn (mut a App) handle_gsm_key(k int) {
 			a.log_lines = []string{}
 			r0 := a.modem.send('AT+EFUN=0', 2500, false)
 			a.log_lines << '> AT+EFUN=0 -> ${ok_err(r0.ok)}'
-			cmd := a.gsm_cmd()
-			r1 := a.modem.send(cmd, 2500, false)
+			r1 := a.modem.send(a.gsm_cmd(), 2500, false)
 			a.log_lines << '> GSM TX -> ${ok_err(r1.ok)}'
 			for l in r1.lines {
 				a.log_lines << '  ${l}'
@@ -4772,9 +3951,7 @@ fn (mut a App) handle_gsm_key(k int) {
 			}
 			a.poll_thermal()
 		}
-		key_esc, `q` {
-			a.view = .menu
-		}
+		key_esc, `q` { a.view = .menu }
 		else {}
 	}
 }
@@ -4783,72 +3960,48 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 	active := (is_nr && a.tx_active == .nr) || (!is_nr && a.tx_active == .lte)
 	if active {
 		match k {
-			key_left, `-` {
-				if is_nr && a.nr_power > -50 {
-					a.nr_power -= 5
-					r := a.modem.send(a.nr_cmd(), 2000, false)
-					a.log_lines << '> power ${a.nr_power} dBm -> ${ok_err(r.ok)}'
-				} else if !is_nr && a.lte_power > -50 {
-					a.lte_power -= 5
-					r := a.modem.send(a.lte_cmd(), 2000, false)
-					a.log_lines << '> power ${a.lte_power} dBm -> ${ok_err(r.ok)}'
-				}
-			}
-			key_right, `+` {
-				if is_nr && a.nr_power < 0 {
-					a.nr_power += 5
-					r := a.modem.send(a.nr_cmd(), 2000, false)
-					a.log_lines << '> power ${a.nr_power} dBm -> ${ok_err(r.ok)}'
-				} else if !is_nr && a.lte_power < 0 {
-					a.lte_power += 5
-					r := a.modem.send(a.lte_cmd(), 2000, false)
-					a.log_lines << '> power ${a.lte_power} dBm -> ${ok_err(r.ok)}'
+			key_left, `-`, key_right, `+` {
+				step := if k == key_left || k == `-` { -5 } else { 5 }
+				if is_nr {
+					next := clamp_i(a.nr_power + step, -50, 0)
+					if next != a.nr_power {
+						a.nr_power = next
+						r := a.modem.send(a.nr_cmd(), 2000, false)
+						a.log_lines << '> power ${a.nr_power} dBm -> ${ok_err(r.ok)}'
+					}
+				} else {
+					next := clamp_i(a.lte_power + step, -50, 0)
+					if next != a.lte_power {
+						a.lte_power = next
+						r := a.modem.send(a.lte_cmd(), 2000, false)
+						a.log_lines << '> power ${a.lte_power} dBm -> ${ok_err(r.ok)}'
+					}
 				}
 			}
 			`t`, `T` {
 				a.poll_thermal()
 				a.log_lines << '> thermal -> ${a.tx_thermal}'
 			}
-			`s`, `S`, key_esc, `q` {
-				a.stop_active_tx(true)
-			}
+			`s`, `S`, key_esc, `q` { a.stop_active_tx(true) }
 			else {}
 		}
 		return
 	}
 
 	match k {
-		key_up, `k`, key_down, `j` {
-			a.tx_field = 1 - a.tx_field
-		}
-		key_left, `h` {
+		key_up, `k`, key_down, `j` { a.tx_field = 1 - a.tx_field }
+		key_left, `h`, key_right, `l` {
+			d := if k == key_left || k == `h` { -1 } else { 1 }
 			if a.tx_field == 0 {
 				if is_nr {
-					a.nr_idx = if a.nr_idx > 0 { a.nr_idx - 1 } else { nr_presets.len - 1 }
+					a.nr_idx = wrap_idx(a.nr_idx, d, nr_presets.len)
 				} else {
-					a.lte_idx = if a.lte_idx > 0 { a.lte_idx - 1 } else { lte_presets.len - 1 }
+					a.lte_idx = wrap_idx(a.lte_idx, d, lte_presets.len)
 				}
+			} else if is_nr {
+				a.nr_power = clamp_i(a.nr_power + d * 5, -50, 0)
 			} else {
-				if is_nr && a.nr_power > -50 {
-					a.nr_power -= 5
-				} else if !is_nr && a.lte_power > -50 {
-					a.lte_power -= 5
-				}
-			}
-		}
-		key_right, `l` {
-			if a.tx_field == 0 {
-				if is_nr {
-					a.nr_idx = (a.nr_idx + 1) % nr_presets.len
-				} else {
-					a.lte_idx = (a.lte_idx + 1) % lte_presets.len
-				}
-			} else {
-				if is_nr && a.nr_power < 0 {
-					a.nr_power += 5
-				} else if !is_nr && a.lte_power < 0 {
-					a.lte_power += 5
-				}
+				a.lte_power = clamp_i(a.lte_power + d * 5, -50, 0)
 			}
 		}
 		`t`, `T` {
@@ -4870,26 +4023,58 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 			}
 			a.poll_thermal()
 		}
-		key_esc, `q` {
-			a.view = .menu
-		}
+		key_esc, `q` { a.view = .menu }
 		else {}
 	}
 }
 
+fn (mut a App) handle_key(k int) {
+	if k == key_none {
+		return
+	}
+	a.status_msg = ''
+	if k == key_ctrl_c {
+		a.stop_active_tx(true)
+		a.running = false
+		return
+	}
+	match a.view {
+		.preflight { a.handle_preflight_key(k) }
+		.menu { a.handle_menu_key(k) }
+		.rf_live { a.handle_rf_live_key(k) }
+		.diag { a.handle_diag_key(k) }
+		.rf_scan { a.handle_rf_scan_key(k) }
+		.chlock { a.handle_chlock_key(k) }
+		.net_ctrl { a.handle_net_ctrl_key(k) }
+		.antenna { a.handle_antenna_key(k) }
+		.force_tx { a.handle_force_tx_key(k) }
+		.band_5g { a.handle_band_5g_key(k) }
+		.band_select { a.handle_band_select_key(k) }
+		.rx_mimo { a.handle_rx_mimo_key(k) }
+		.egmc_ctrl { a.handle_egmc_ctrl_key(k) }
+		.ims_pdn { a.handle_ims_pdn_key(k) }
+		.sbp_sim { a.handle_sbp_sim_key(k) }
+		.pwr_misc { a.handle_pwr_misc_key(k) }
+		.tpc_ctrl { a.handle_tpc_ctrl_key(k) }
+		.iq_sniffer { a.handle_iq_sniffer_key(k) }
+		.probe { a.handle_probe_key(k) }
+		.mipi_cfg { a.handle_mipi_cfg_key(k) }
+		.mipi_run { a.handle_mipi_run_key(k) }
+		.mipi_dump { a.handle_mipi_dump_key(k) }
+		.ant_tuner { a.handle_ant_tuner_key(k) }
+		.gsm_tx { a.handle_gsm_key(k) }
+		.lte_tx { a.handle_tx_key(k, false) }
+		.nr_tx { a.handle_tx_key(k, true) }
+		.digrf { a.handle_digrf_key(k) }
+		.dhl_inject { a.handle_dhl_inject_key(k) }
+		.console { a.handle_console_key(k) }
+		.reset_confirm { a.handle_reset_key(k) }
+	}
+}
+
 fn print_usage() {
-	println('mod_em v${app_version} - AT RF diagnostic TUI')
-	println('')
-	println('Usage:')
-	println('  mod_em [options]')
-	println('')
-	println('Options:')
-	println('  -p, --port <1|2|path>   Select AT device')
-	println('      --mtk               Force MediaTek menu mode')
-	println('      --qcom              Force Qualcomm AT console')
-	println('      --probe             Run non-interactive device probe and exit')
-	println('  -v, --version           Print version')
-	println('  -h, --help              Print help')
+	println('mod_em v${app_version}')
+	println('usage: mod_em [-p 1|2|path] [--mtk|--qcom] [--probe] [-v] [-h]')
 }
 
 fn run_cli_probe(mut m Modem, custom_port bool) int {
@@ -4949,9 +4134,7 @@ fn main() {
 				println('mod_em ${app_version}')
 				return
 			}
-			'--probe' {
-				cli_probe = true
-			}
+			'--probe' { cli_probe = true }
 			'--mtk' {
 				platform_forced = true
 				forced_platform = .mtk
@@ -4961,17 +4144,19 @@ fn main() {
 				forced_platform = .qcom
 			}
 			'-p', '--port' {
-				if i + 1 < os.args.len {
-					i++
-					val := os.args[i]
-					if val == '1' {
-						req_port_idx = 0
-					} else if val == '2' {
-						req_port_idx = 1
-					} else {
-						custom_port = true
-						custom_path = val
-					}
+				if i + 1 >= os.args.len {
+					eprintln('mod_em: missing port')
+					exit(2)
+				}
+				i++
+				val := os.args[i]
+				if val == '1' {
+					req_port_idx = 0
+				} else if val == '2' {
+					req_port_idx = 1
+				} else {
+					custom_port = true
+					custom_path = val
 				}
 			}
 			else {
@@ -4996,7 +4181,7 @@ fn main() {
 	if custom_port {
 		app.modem.ports = [custom_path]
 		app.modem.port_idx = 0
-	} else if plat == .mtk {
+	} else if plat == .mtk && app.modem.ports.len > 0 {
 		app.modem.port_idx = req_port_idx % app.modem.ports.len
 	}
 
@@ -5019,9 +4204,7 @@ fn main() {
 		if !custom_port && req_port_idx > 0 && req_port_idx < app.modem.ports.len {
 			app.modem.open_port(req_port_idx)
 		}
-		for n in notes {
-			app.con_log << n
-		}
+		app.con_log << notes
 	} else {
 		app.sup = app.modem.probe()
 	}
