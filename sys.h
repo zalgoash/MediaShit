@@ -195,7 +195,7 @@ static inline void ms_atci_flush(int fd) {
 		return;
 	}
 	tcflush(fd, TCIOFLUSH);
-	unsigned char trash[128];
+	unsigned char trash[4096];
 	while (read(fd, trash, sizeof(trash)) > 0) {
 	}
 }
@@ -222,11 +222,35 @@ static inline int ms_atci_write(int fd, const unsigned char *buf, int len) {
 	return off;
 }
 
-static inline int ms_atci_read_byte(int fd, int timeout_ms, unsigned char *out) {
-	if (fd < 0) {
+static inline int ms_atci_read(int fd, int timeout_ms, unsigned char *buf, int cap) {
+	if (fd < 0 || cap <= 0) {
 		return -1;
 	}
-	return ms_poll_read_byte(fd, timeout_ms, out);
+	struct pollfd pfd;
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	int r;
+	do {
+		r = poll(&pfd, 1, timeout_ms);
+	} while (r < 0 && errno == EINTR);
+	if (r <= 0) {
+		return 0;
+	}
+	if (pfd.revents & (POLLIN | POLLHUP)) {
+		ssize_t n = read(fd, buf, (size_t)cap);
+		if (n > 0) {
+			return (int)n;
+		}
+		if (n == 0) {
+			return -1;
+		}
+		if (errno == EAGAIN || errno == EWOULDBLOCK) {
+			return 0;
+		}
+		return -1;
+	}
+	return -1;
 }
 
 static inline void ms_atci_close(int fd) {

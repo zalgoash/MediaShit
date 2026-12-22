@@ -241,7 +241,6 @@ const ant_targets = ['LTE (rx_path)', 'NR (nr_rx_path)']
 
 const dhl_cats = ['All', 'RX/IQ', 'Sniffer', 'TPC/PWR', 'TXDFE', 'CTRL/RRM']
 
-// md1rom: NL1 inject table
 const dhl_presets = [
 	'NL1_MT_SET_ENABLE_DISABLE',
 	'NL1_NBI_FORCE_FILTER_TYPE',
@@ -379,7 +378,6 @@ const dhl_presets = [
 	'NL1_LPATH_EXTRA_ALLOC_2',
 ]
 
-// md1rom: EGMC key table
 const egmc_keys = [
 	'rx_path',
 	'nr_rx_path',
@@ -448,7 +446,6 @@ const egmc_keys = [
 	'boot_download_mode',
 ]
 
-// md1rom: +ESBP / +ECFGGET keys
 const sbp_cfg_keys = [
 	'SBP_HPUE',
 	'mtk_ct_volte_support',
@@ -517,7 +514,6 @@ const tas_modes = ['Disable', 'Enable', 'Read']
 
 const tas_scopes = ['By band (temp)', 'By RAT (NVRAM!)']
 
-// EngineerMode: RfDesenseService
 const gsm_presets = [
 	GsmPreset{'GSM 850   ch 190', 128, 190, 12, 19},
 	GsmPreset{'GSM 900   ch  62', 2, 62, 12, 19},
@@ -542,7 +538,6 @@ const nr_presets = [
 	BandPreset{'n78  3500.0 MHz', 78, 3500000, 0},
 ]
 
-// EngineerMode: ChannelLock
 const chlock_rats = [
 	['LTE', '7'],
 	['NR', '11'],
@@ -556,7 +551,6 @@ const chlock_modes = [
 	'Idle + Connected (3)',
 ]
 
-// EngineerMode: AntennaActivity
 const ant_4rx_masks = [
 	MaskOpt{15, 'all 4 (Rx0+1+2+3)'},
 	MaskOpt{1, 'Rx0 only'},
@@ -624,7 +618,6 @@ mut:
 	status_msg  string
 	log_lines   []string
 
-	// RF monitor
 	rf_snap      SignalSnap
 	rf_hist      []int
 	rf_min       int
@@ -633,10 +626,8 @@ mut:
 	rf_paused    bool
 	rf_last_poll i64
 
-	// Extended diagnostics
 	diag DiagState
 
-	// New diagnostic & control modules (hacky way, so they r beta)
 	rfs  RfScanState
 	net  NetCtrlState
 	egmc EgmcCtrlState
@@ -646,7 +637,6 @@ mut:
 	tpc  TpcCtrlState
 	iqs  IqSnifferState
 
-	// Channel lock
 	cl_field   int
 	cl_rat_i   int
 	cl_gsm1900 int
@@ -655,7 +645,6 @@ mut:
 	cl_mode_i  int
 	cl_state   ChannelLockState
 
-	// Antenna RX path control (LTE / NR)
 	ant_field   int
 	ant_target  int
 	ant_force   bool
@@ -666,7 +655,6 @@ mut:
 	ftx         ForceTxState
 	tuner       TunerState
 
-	// 5G / CA / TestSIM
 	b5_field   int
 	b5_opt_i   int = 2
 	b5_ca_on   int = 1
@@ -676,7 +664,6 @@ mut:
 	bs         BandState
 	mimo       RxMimoState
 
-	// MIPI state
 	mipi_max_port  int = 1
 	mipi_devs      []MipiDevice
 	mipi_sel       int
@@ -687,7 +674,6 @@ mut:
 	mipi_dump_ext  bool
 	mipi_dump_page int
 
-	// TX state
 	tx_active  ActiveTx = .idle
 	tx_field   int
 	tx_thermal string
@@ -701,10 +687,8 @@ mut:
 	nr_idx     int
 	nr_power   int = -40
 
-	// DHL / NL1 inject helper
 	dhl DhlInjectState
 
-	// Raw console
 	con_input  string
 	con_log    []string
 	con_hist   []string
@@ -1259,7 +1243,6 @@ fn (mut a App) run_diag_tab(tab int, force bool) {
 			]
 		}
 		1 {
-			// Safe(mayybee!) read-only EGMC queries (avoids L4C/L1 deadlocks)
 			cmds = [
 				'AT+EGMC=0,"query_rf_cal_chksum"',
 				'AT+EGMC=0,"query_rf_cal_status"',
@@ -1477,7 +1460,6 @@ fn (mut a App) handle_diag_key(k int) {
 	}
 }
 
-// md1rom & dbg_symbols: +ERFSCAN, +ECELL, +ENBR, +ECAINFO, +ELTEBWINFO, +EEUTRACELLS
 fn (mut a App) run_rf_scan(mode int) {
 	a.rfs.mode_i = mode
 	a.rfs.scroll = 0
@@ -1576,7 +1558,6 @@ fn (mut a App) handle_rf_scan_key(k int) {
 	}
 }
 
-// md1rom: +ERAT, +EEMODE, +EGTYPE, +EFD, +ECAMP, +EDRAT
 fn (mut a App) refresh_net_ctrl() {
 	a.net.info = []string{}
 	cmds := ['AT+ERAT?', 'AT+EEMODE?', 'AT+EGTYPE?', 'AT+EFD?', 'AT+ECAMP?', 'AT+EDRAT?']
@@ -1770,7 +1751,6 @@ fn (mut a App) handle_egmc_ctrl_key(k int) {
 	}
 }
 
-// md1rom: +EIMS*, +EHVOLTE, +EWFC, +EPDN, +EAPNINFO, +EGDCONT, +EIF
 fn (mut a App) load_ims_pdn(tab int) {
 	a.ims.tab = tab
 	a.ims.scroll = 0
@@ -1921,7 +1901,6 @@ fn (mut a App) handle_ims_pdn_key(k int) {
 	}
 }
 
-// md1rom: +ESBP, +ECFGGET, +EPVSGET, +ESIM*, +ESMLCK, +ECELCK
 fn (mut a App) load_sbp_sim(tab int) {
 	a.sbp.tab = tab
 	a.sbp.scroll = 0
@@ -2099,7 +2078,6 @@ fn (mut a App) handle_sbp_sim_key(k int) {
 	}
 }
 
-// md1rom: +ETHERMAL, +ELCE, +EXLCE, +EUEDRX, +EFD, +ESLP, +EPHYCONFIG
 fn (mut a App) refresh_pwr_misc() {
 	out, _ := a.run_cmd_batch([
 		'AT+ETHERMAL?',
@@ -2207,7 +2185,6 @@ fn (mut a App) handle_pwr_misc_key(k int) {
 	}
 }
 
-// md1rom: NL1_TPC_* / NL1_TXPWR_* & +EMAXPWR
 fn (mut a App) render_tpc_ctrl(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'tpc & power ctrl', 'up/down field  lr val  enter send  q/esc menu')
 	a.line(mut sb, ' \x1b[1mNR TPC / TX Power Control (dhl_inject & EMAXPWR)\x1b[0m')
@@ -2290,7 +2267,6 @@ fn (mut a App) handle_tpc_ctrl_key(k int) {
 	}
 }
 
-// md1rom & dbg_symbols: NL1_RXDFE_* / NL1_RX_IQ_CAPTURE_* / NL1_RX_SNIFFER_* / NL1_TXDFE_DUMP_*
 fn (mut a App) render_iq_sniffer(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'iq & sniffer', 'up/down item  lr/type edit  enter run  w save  esc menu')
 	rows_txt := [
@@ -2454,7 +2430,6 @@ fn (mut a App) render_chlock(mut sb strings.Builder) {
 }
 
 fn (a App) ant_egmc_key() string {
-	// md1rom: EGMC rx_path / nr_rx_path
 	return if a.ant_target == 1 { 'nr_rx_path' } else { 'rx_path' }
 }
 
@@ -2514,7 +2489,6 @@ fn (a App) force_tx_cmd() !string {
 		if a.ftx.mode == 2 {
 			return error('LTE_TDD does not support Read mode')
 		}
-		// md1rom: EGMC lte_tdd_tx_rx
 		return 'AT+EGMC=1,"lte_tdd_tx_rx",${a.ftx.mode},${st_tx},${st_rx}'
 	}
 
@@ -2523,14 +2497,12 @@ fn (a App) force_tx_cmd() !string {
 	}
 
 	if rat == 5 {
-		// md1rom: EGMC NrForceTxRx
 		if a.ftx.scope == 0 {
 			return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode + 3},${st_tx},${st_rx},${a.ftx.band}'
 		}
 		return 'AT+EGMC=1,"NrForceTxRx",${a.ftx.mode},${st_tx},${st_rx},1'
 	}
 
-	// dbg_symbols: rmmi_etxant_hdlr
 	if a.ftx.scope == 0 {
 		return 'AT+ETXANT=${a.ftx.mode + 3},${rat},${st_tx},${a.ftx.band}'
 	}
@@ -2679,7 +2651,6 @@ fn (a App) mimo_eff_vals() [6]int {
 
 fn (a App) mimo_cmd() string {
 	v := a.mimo_eff_vals()
-	// md1rom: EGMC rx_mimo_set
 	return 'AT+EGMC=1,"rx_mimo_set",${v[0]},${v[1]},${v[2]},${v[3]},${v[4]},${v[5]}'
 }
 
@@ -3314,7 +3285,6 @@ fn parse_erftx_bpi(lines []string) (u64, u64, bool) {
 }
 
 fn (a App) dat_cmd() string {
-	// md1rom: +ERFIDX
 	if a.tuner.dat_on {
 		return 'AT+ERFIDX=0,${a.tuner.dat_idx}'
 	}
@@ -3430,7 +3400,6 @@ fn (mut a App) handle_ant_tuner_key(k int) {
 }
 
 fn (mut a App) poll_thermal() {
-	// md1rom: +ETHERMAL
 	r := a.modem.send('AT+ETHERMAL?', 1000, false)
 	if r.lines.len > 0 {
 		a.tx_thermal = r.lines[0]
@@ -3439,19 +3408,16 @@ fn (mut a App) poll_thermal() {
 	}
 }
 
-// dbg_symbols: rmmi_erftx_hdlr
 fn (mut a App) gsm_cmd() string {
 	p := gsm_presets[a.gsm_idx]
 	return 'AT+ERFTX=2,1,${p.ch},4100,${p.band},${a.gsm_tsc},${a.gsm_pcl},${a.gsm_pat}'
 }
 
-// dbg_symbols: ETST_TX_DFE_Sinetone_Control_Flow
 fn (mut a App) lte_cmd() string {
 	p := lte_presets[a.lte_idx]
 	return 'AT+ERFTX=6,0,2,${p.band},3,${p.freq},${p.is_fdd},0,0,0,1,0,${a.lte_power}'
 }
 
-// dbg_symbols: MMTST_Nr_Egmc_Cw_Tx
 fn (mut a App) nr_cmd() string {
 	p := nr_presets[a.nr_idx]
 	return 'AT+EGMC=1,"NrForcedTx",2,${p.band},${p.freq},${a.nr_power}'
@@ -3563,7 +3529,6 @@ fn (mut a App) render_digrf(mut sb strings.Builder) {
 	a.draw_chrome(mut sb, 'digrf test', foot)
 	state_s := if active { '\x1b[7m RUNNING \x1b[0m' } else { 'IDLE' }
 	a.line(mut sb, ' state : ${state_s}')
-	// md1rom: +EGCMD
 	a.line(mut sb, ' start : AT+EGCMD=4896,1,"04"')
 	a.line(mut sb, ' stop  : AT+EGCMD=4896,1,"05"')
 	a.hr(mut sb)
@@ -3610,7 +3575,6 @@ fn (a App) filtered_dhl_presets() []string {
 }
 
 fn (a App) dhl_inject_cmd() string {
-	// md1rom & dbg_symbols: dhl_inject_string / atp_tst_inject_string_hdlr
 	if a.dhl.arg_str.len > 0 {
 		return 'AT+EGMC=1,"dhl_inject_string","${a.dhl.custom_str}",${a.dhl.arg_str}'
 	}
@@ -3703,7 +3667,6 @@ fn (mut a App) handle_dhl_inject_key(k int) {
 		}
 		`o`, `O` {
 			if a.dhl.field == 0 {
-				// md1rom: EGMC dhl_inject_string
 				a.log_send('AT+EGMC=0,"dhl_inject_string"', 1500)
 			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
 				a.dhl.custom_str += u8(k).ascii_str()
@@ -3713,7 +3676,6 @@ fn (mut a App) handle_dhl_inject_key(k int) {
 		}
 		`d`, `D` {
 			if a.dhl.field == 0 {
-				// md1rom: EGMC dhl_ondemand_dump
 				a.log_send('AT+EGMC=1,"dhl_ondemand_dump",1', 2000)
 			} else if a.dhl.field == 1 && a.dhl.custom_str.len < 64 {
 				a.dhl.custom_str += u8(k).ascii_str()
@@ -3742,7 +3704,17 @@ fn (mut a App) handle_dhl_inject_key(k int) {
 
 fn (mut a App) render_console(mut sb strings.Builder) {
 	urc_s := if a.con_urc { 'shown' } else { 'hidden' }
-	a.draw_chrome(mut sb, 'at console', 'enter send  up/down history  tab urc:${urc_s}  esc menu')
+	subtitle := if a.modem.platform == .qcom { 'qcom at' } else { 'at console' }
+	footer := if a.modem.platform == .qcom {
+		if a.modem.ports.len > 1 {
+			'enter send  up/down hist  tab port  ^u urc:${urc_s}  esc quit'
+		} else {
+			'enter send  up/down hist  tab urc:${urc_s}  esc quit'
+		}
+	} else {
+		'enter send  up/down history  tab urc:${urc_s}  esc menu'
+	}
+	a.draw_chrome(mut sb, subtitle, footer)
 
 	max_log := a.rows - 6
 	start := if max_log > 0 && a.con_log.len > max_log { a.con_log.len - max_log } else { 0 }
@@ -3809,7 +3781,6 @@ fn (mut a App) stop_active_tx(reset_md bool) {
 	if a.tx_active == .idle {
 		return
 	}
-	// dbg_symbols: rmmi_erftx_hdlr, MMTST_Nr_Egmc_Cw_Tx_Off
 	stop_cmd := match a.tx_active {
 		.gsm { 'AT+ERFTX=2,0' }
 		.lte { 'AT+ERFTX=6,0,0' }
@@ -3823,7 +3794,6 @@ fn (mut a App) stop_active_tx(reset_md bool) {
 	}
 	a.tx_active = .idle
 	if reset_md {
-		// dbg_symbols: atp_cfun_hdlr
 		r := a.modem.send('AT+CFUN=1,1', 2500, false)
 		st := if r.ok { 'OK' } else { 'sent' }
 		a.log_lines << '> AT+CFUN=1,1 -> ${st}'
@@ -3866,7 +3836,6 @@ fn (mut a App) sample_rf() {
 }
 
 fn (mut a App) refresh_chlock() {
-	// md1rom: +EMMCHLCK
 	r := a.modem.send('AT+EMMCHLCK?', 1500, false)
 	st := parse_chlock_response(r.lines)
 	a.cl_state = st
@@ -3887,7 +3856,6 @@ fn (mut a App) refresh_chlock() {
 }
 
 fn (mut a App) sample_ant_rssi() {
-	// md1rom: +ERXRSSI & EGMC NrRssi
 	r1 := a.modem.send('AT+ERXRSSI?', 1000, false)
 	mut parts := []string{}
 	if r1.lines.len > 0 {
@@ -3903,7 +3871,6 @@ fn (mut a App) sample_ant_rssi() {
 }
 
 fn (mut a App) refresh_antenna() {
-	// md1rom: EGMC rx_path / nr_rx_path
 	key := a.ant_egmc_key()
 	r := a.modem.send('AT+EGMC=0,"${key}"', 1500, false)
 	a.ant_current = if r.lines.len > 0 { r.lines[0] } else { ok_err(r.ok) }
@@ -3932,7 +3899,6 @@ fn (mut a App) refresh_antenna() {
 
 fn (mut a App) refresh_band_5g() {
 	a.b5_info = []string{}
-	// dbg_symbols: atp_e5gopt_hdlr
 	r1 := a.modem.send('AT+E5GOPT?', 1200, false)
 	for l in r1.lines {
 		a.b5_info << l
@@ -3945,7 +3911,6 @@ fn (mut a App) refresh_band_5g() {
 			}
 		}
 	}
-	// md1rom: +ECASW
 	r2 := a.modem.send('AT+ECASW?', 1200, false)
 	for l in r2.lines {
 		a.b5_info << l
@@ -3954,7 +3919,6 @@ fn (mut a App) refresh_band_5g() {
 			a.b5_ca_on = if val == '1' { 1 } else { 0 }
 		}
 	}
-	// md1rom: +ESBP
 	r_hp := a.modem.send('AT+ESBP=7,"SBP_HPUE"', 1200, false)
 	for l in r_hp.lines {
 		a.b5_info << l
@@ -3963,7 +3927,6 @@ fn (mut a App) refresh_band_5g() {
 			a.b5_hpue = if val == '1' { 1 } else { 0 }
 		}
 	}
-	// dbg_symbols: rmmi_etestsim_hdlr
 	r_ts := a.modem.send('AT+ETESTSIM?', 1200, false)
 	for l in r_ts.lines {
 		a.b5_info << l
@@ -3972,7 +3935,6 @@ fn (mut a App) refresh_band_5g() {
 			a.b5_testsim = if val == '1' { 1 } else { 0 }
 		}
 	}
-	// md1rom: +EPBSE / +EPBSEH
 	r3 := a.modem.send('AT+EPBSE?', 1200, false)
 	for l in r3.lines {
 		a.b5_info << l
@@ -4016,7 +3978,6 @@ fn (mut a App) run_mipi_scan() {
 	a.mipi_progress = 'entering non-signaling mode (CFUN=0, EGCMD=53)...'
 	a.render()
 
-	// dbg_symbols: atp_cfun_hdlr, rmmi_erftx_hdlr
 	a.modem.send('AT+CFUN=0', 2500, false)
 	a.modem.send('AT+EGCMD=53', 1500, false)
 
@@ -4032,7 +3993,6 @@ fn (mut a App) run_mipi_scan() {
 				break
 			}
 
-			// md1rom: +ERFTX MIPI read
 			r1e := a.modem.send('AT+ERFTX=12,0,0,${port},0,${usid},30', 700, false)
 			if v1e := parse_erftx_val(r1e.lines) {
 				if v1e != 0 && v1e != 0xff {
@@ -4469,7 +4429,6 @@ fn (mut a App) handle_key(k int) {
 						r := a.modem.send(cmd, 2000, false)
 						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
 					} else {
-						// dbg_symbols: rmmi_etestsim_hdlr
 						cmd := 'AT+ETESTSIM=${a.b5_testsim}'
 						r := a.modem.send(cmd, 2000, false)
 						a.status_msg = '${cmd} -> ${ok_err(r.ok)}'
@@ -4626,7 +4585,6 @@ fn (mut a App) handle_key(k int) {
 				match k {
 					`y`, `Y` {
 						a.log_lines = []string{}
-						// dbg_symbols: atp_efun_hdlr
 						r0 := a.modem.send('AT+EFUN=0', 2000, false)
 						a.log_lines << '> AT+EFUN=0 -> ${ok_err(r0.ok)}'
 						r1 := a.modem.send('AT+EGCMD=4896,1,"04"', 2000, false)
@@ -4651,9 +4609,26 @@ fn (mut a App) handle_key(k int) {
 		.console {
 			match k {
 				key_esc {
-					a.view = .menu
+					if a.modem.platform == .qcom {
+						a.running = false
+					} else {
+						a.view = .menu
+					}
 				}
 				key_tab {
+					if a.modem.platform == .qcom && a.modem.ports.len > 1 {
+						next := (a.modem.port_idx + 1) % a.modem.ports.len
+						if a.modem.open_port(next) {
+							a.con_log << 'port -> ${a.modem.port_name()}'
+							a.status_msg = 'port ${a.modem.port_name()}'
+						} else {
+							a.status_msg = 'open fail ${a.modem.port_name()}'
+						}
+					} else {
+						a.con_urc = !a.con_urc
+					}
+				}
+				21 {
 					a.con_urc = !a.con_urc
 				}
 				key_backspace {
@@ -4903,19 +4878,37 @@ fn (mut a App) handle_tx_key(k int, is_nr bool) {
 }
 
 fn print_usage() {
-	println('mod_em v${app_version} - MediaTek ATCI RF diagnostic TUI')
+	println('mod_em v${app_version} - AT RF diagnostic TUI')
 	println('')
 	println('Usage:')
 	println('  mod_em [options]')
 	println('')
 	println('Options:')
-	println('  -p, --port <1|2|path>   Select ATCI device (default: /dev/radio/atci1)')
+	println('  -p, --port <1|2|path>   Select AT device')
+	println('      --mtk               Force MediaTek menu mode')
+	println('      --qcom              Force Qualcomm AT console')
 	println('      --probe             Run non-interactive device probe and exit')
 	println('  -v, --version           Print version')
 	println('  -h, --help              Print help')
 }
 
-fn run_cli_probe(mut m Modem) int {
+fn run_cli_probe(mut m Modem, custom_port bool) int {
+	if m.platform == .qcom {
+		notes := if custom_port { m.probe_qcom_single() } else { m.discover_qcom() }
+		ok := m.fd >= 0
+		m.close()
+		println('mod_em v${app_version} probe (qcom)')
+		println('uid       : ${C.ms_getuid()}')
+		println('ports     : ${m.ports.len}')
+		for i, p in m.ports {
+			lbl := if i < m.labels.len { m.labels[i] } else { os.base(p) }
+			println('port[${i}]   : ${p} (${lbl})')
+		}
+		for n in notes {
+			println('note      : ${n}')
+		}
+		return if ok { 0 } else { 1 }
+	}
 	sup := m.probe()
 	m.close()
 	println('mod_em v${app_version} probe')
@@ -4938,6 +4931,11 @@ fn run_cli_probe(mut m Modem) int {
 fn main() {
 	mut app := App{}
 	mut cli_probe := false
+	mut platform_forced := false
+	mut forced_platform := Platform.mtk
+	mut custom_port := false
+	mut custom_path := ''
+	mut req_port_idx := 0
 
 	mut i := 1
 	for i < os.args.len {
@@ -4954,41 +4952,79 @@ fn main() {
 			'--probe' {
 				cli_probe = true
 			}
+			'--mtk' {
+				platform_forced = true
+				forced_platform = .mtk
+			}
+			'--qcom' {
+				platform_forced = true
+				forced_platform = .qcom
+			}
 			'-p', '--port' {
 				if i + 1 < os.args.len {
 					i++
 					val := os.args[i]
 					if val == '1' {
-						app.modem.port_idx = 0
+						req_port_idx = 0
 					} else if val == '2' {
-						app.modem.port_idx = 1
+						req_port_idx = 1
 					} else {
-						app.modem.ports = [val]
-						app.modem.port_idx = 0
+						custom_port = true
+						custom_path = val
 					}
 				}
 			}
 			else {
-				eprintln('mod_em: unknown option: ${arg}')
+				eprintln('mod_em: bad opt ${arg}')
 				exit(2)
 			}
 		}
 		i++
 	}
 
+	plat := if platform_forced {
+		forced_platform
+	} else if custom_port && (custom_path.contains('/smd') || custom_path.contains('/at_')) {
+		Platform.qcom
+	} else if custom_port && custom_path.contains('atci') {
+		Platform.mtk
+	} else {
+		detect_platform()
+	}
+
+	app.modem.platform = plat
+	if custom_port {
+		app.modem.ports = [custom_path]
+		app.modem.port_idx = 0
+	} else if plat == .mtk {
+		app.modem.port_idx = req_port_idx % app.modem.ports.len
+	}
+
 	if cli_probe {
-		exit(run_cli_probe(mut app.modem))
+		exit(run_cli_probe(mut app.modem, custom_port))
 	}
 
 	if C.ms_term_enter_raw() != 0 {
-		eprintln('mod_em: requires an interactive tty (use --probe for non-tty)')
+		eprintln('mod_em: tty required')
 		exit(1)
 	}
 	defer {
 		C.ms_term_exit_raw()
 	}
 
-	app.sup = app.modem.probe()
+	if plat == .qcom {
+		app.view = .console
+		app.con_urc = true
+		notes := if custom_port { app.modem.probe_qcom_single() } else { app.modem.discover_qcom() }
+		if !custom_port && req_port_idx > 0 && req_port_idx < app.modem.ports.len {
+			app.modem.open_port(req_port_idx)
+		}
+		for n in notes {
+			app.con_log << n
+		}
+	} else {
+		app.sup = app.modem.probe()
+	}
 	app.render()
 
 	for app.running {

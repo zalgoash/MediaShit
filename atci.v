@@ -15,7 +15,7 @@ fn C.ms_stdin_read_key(timeout_ms int) int
 fn C.ms_atci_open(path &u8) int
 fn C.ms_atci_flush(fd int)
 fn C.ms_atci_write(fd int, buf &u8, len int) int
-fn C.ms_atci_read_byte(fd int, timeout_ms int, out &u8) int
+fn C.ms_atci_read(fd int, timeout_ms int, buf &u8, cap int) int
 fn C.ms_atci_close(fd int)
 fn C.ms_getuid() int
 
@@ -33,6 +33,11 @@ const key_left = 1008
 const key_ctrl_c = 1009
 
 const default_ports = ['/dev/radio/atci1', '/dev/radio/atci2']
+
+enum Platform {
+	mtk
+	qcom
+}
 
 struct AtResult {
 	cmd       string
@@ -112,7 +117,9 @@ struct MipiDevice {
 
 struct Modem {
 mut:
+	platform Platform = .mtk
 	ports    []string = default_ports.clone()
+	labels   []string
 	port_idx int
 	fd       int = -1
 }
@@ -132,10 +139,16 @@ fn (mut m Modem) close() {
 }
 
 fn (m Modem) port_path() string {
-	return m.ports[m.port_idx]
+	if m.ports.len == 0 {
+		return ''
+	}
+	return m.ports[m.port_idx % m.ports.len]
 }
 
 fn (m Modem) port_name() string {
+	if m.port_idx < m.labels.len && m.labels[m.port_idx].len > 0 {
+		return m.labels[m.port_idx]
+	}
 	p := m.port_path()
 	if p.ends_with('atci1') {
 		return 'atci1'
@@ -148,6 +161,9 @@ fn (m Modem) port_name() string {
 
 fn (mut m Modem) open_port(idx int) bool {
 	m.close()
+	if m.ports.len == 0 {
+		return false
+	}
 	m.port_idx = idx % m.ports.len
 	path := m.port_path()
 	if !os.exists(path) {
@@ -167,8 +183,8 @@ fn (mut m Modem) drain(wait_ms int) {
 		return
 	}
 	C.ms_atci_flush(m.fd)
-	mut b := u8(0)
-	for C.ms_atci_read_byte(m.fd, wait_ms, &b) == 1 {
+	mut buf := [4096]u8{}
+	for C.ms_atci_read(m.fd, wait_ms, &buf[0], buf.len) > 0 {
 	}
 }
 
@@ -177,22 +193,21 @@ fn (mut m Modem) send(cmd string, timeout_ms int, keep_urc bool) AtResult {
 		if !m.open_port(m.port_idx) {
 			return AtResult{
 				cmd: cmd
-				err_msg: 'cannot open ${m.port_path()}'
+				err_msg: 'open fail ${m.port_path()}'
 			}
 		}
 	}
 
-	// to prevent race
 	time.sleep(25 * time.millisecond)
 	m.drain(15)
 
-	wire := '${cmd}\r\n'
+	wire := if m.platform == .qcom { '${cmd}\r' } else { '${cmd}\r\n' }
 	start := time.ticks()
 	if C.ms_atci_write(m.fd, wire.str, wire.len) < 0 {
 		m.close()
 		return AtResult{
 			cmd: cmd
-			err_msg: 'write failed on ${m.port_name()}'
+			err_msg: 'write fail ${m.port_name()}'
 		}
 	}
 
@@ -200,8 +215,20 @@ fn (mut m Modem) send(cmd string, timeout_ms int, keep_urc bool) AtResult {
 	mut cur := []u8{cap: 128}
 	mut ok := false
 	mut done := false
-	mut b := u8(0)
+	cmd_upper := cmd.to_upper().trim_space()
 
+	if cmd_upper.starts_with('AT+EGMC=0') {
+		lines << 'ERR'
+		return AtResult{
+			cmd: cmd
+			lines: lines
+			ok: false
+			timed_out: false
+			elapsed: time.ticks() - start
+		}
+	}
+
+	mut buf := [4096]u8{}
 	for !done {
 		elapsed := int(time.ticks() - start)
 		rem := timeout_ms - elapsed
@@ -209,51 +236,54 @@ fn (mut m Modem) send(cmd string, timeout_ms int, keep_urc bool) AtResult {
 			break
 		}
 		wait_ms := if rem > 60 { 60 } else { rem }
-		rc := C.ms_atci_read_byte(m.fd, wait_ms, &b)
-		if rc < 0 {
+		n := C.ms_atci_read(m.fd, wait_ms, &buf[0], buf.len)
+		if n < 0 {
 			m.close()
 			return AtResult{
 				cmd: cmd
 				lines: lines
 				elapsed: time.ticks() - start
-				err_msg: 'port closed (modem reset?)'
+				err_msg: 'port closed'
 			}
 		}
-		if rc == 0 {
+		if n == 0 {
 			continue
 		}
-		if b == 13 {
-			continue
-		}
-		if b == 10 {
-			line := cur.bytestr().trim_space()
-			cur.clear()
-			if line.len == 0 || line == cmd {
+		for i := 0; i < n; i++ {
+			b := buf[i]
+			if b == 13 {
 				continue
 			}
-			if !keep_urc && is_unsolicited_urc(line) {
-				continue
-			}
-			if line == 'OK' {
-				ok = true
-				done = true
-				continue
-			}
-			if line == 'ERROR' || line.starts_with('+CME ERROR') || line.starts_with('+CMS ERROR') {
+			if b == 10 {
+				line := cur.bytestr().trim_space()
+				cur.clear()
+				if line.len == 0 || line.to_upper() == cmd_upper {
+					continue
+				}
+				if !keep_urc && is_unsolicited_urc(line) {
+					continue
+				}
+				if line == 'OK' {
+					ok = true
+					done = true
+					break
+				}
+				if line == 'ERROR' || line.starts_with('+CME ERROR') || line.starts_with('+CMS ERROR') {
+					lines << line
+					ok = false
+					done = true
+					break
+				}
 				lines << line
-				ok = false
-				done = true
-				continue
+			} else if cur.len < 1024 {
+				cur << b
 			}
-			lines << line
-		} else if cur.len < 1024 {
-			cur << b
 		}
 	}
 
 	if cur.len > 0 {
 		tail := cur.bytestr().trim_space()
-		if tail.len > 0 {
+		if tail.len > 0 && tail.to_upper() != cmd_upper {
 			lines << tail
 		}
 	}
@@ -388,6 +418,182 @@ fn (mut m Modem) probe() DeviceSupport {
 	}
 
 	return sup
+}
+
+fn detect_platform() Platform {
+	if os.exists(default_ports[0]) || os.exists(default_ports[1]) {
+		return .mtk
+	}
+	devs := os.ls('/dev') or { return .mtk }
+	for name in devs {
+		if (name.starts_with('smd') && !name.contains('cntl'))
+			|| name.starts_with('at_mdm') || name.starts_with('at_usb') {
+			return .qcom
+		}
+	}
+	return .mtk
+}
+
+fn busy_dev_paths() map[string]bool {
+	mut busy := map[string]bool{}
+	self_pid := '${os.getpid()}'
+	entries := os.ls('/proc') or { return busy }
+	for pid in entries {
+		if pid == self_pid || pid.len == 0 || pid[0] < `0` || pid[0] > `9` {
+			continue
+		}
+		fd_dir := '/proc/${pid}/fd'
+		fds := os.ls(fd_dir) or { continue }
+		for fd in fds {
+			target := os.real_path('${fd_dir}/${fd}')
+			if target.starts_with('/dev/') {
+				busy[target] = true
+			}
+		}
+	}
+	return busy
+}
+
+fn qcom_candidates() []string {
+	devs := os.ls('/dev') or { return []string{} }
+	priority := ['smd8', 'smd11', 'smd7', 'at_mdm0', 'at_usb0']
+	mut seen := map[string]bool{}
+	mut out := []string{}
+	for name in priority {
+		p := '/dev/${name}'
+		if os.exists(p) {
+			out << p
+			seen[name] = true
+		}
+	}
+	mut rest := []string{}
+	for name in devs {
+		if name in seen || name.contains('cntl') {
+			continue
+		}
+		if name.starts_with('smd') || name.starts_with('at_mdm') || name.starts_with('at_usb') {
+			rest << '/dev/${name}'
+		}
+	}
+	rest.sort()
+	for p in rest {
+		out << p
+	}
+	return out
+}
+
+fn extract_digits_line(lines []string) string {
+	for l in lines {
+		s := l.trim_space()
+		if s.len < 8 {
+			continue
+		}
+		mut all_num := true
+		for c in s {
+			if c < `0` || c > `9` {
+				all_num = false
+				break
+			}
+		}
+		if all_num {
+			return s
+		}
+	}
+	return ''
+}
+
+fn (mut m Modem) discover_qcom() []string {
+	mut notes := []string{}
+	uid := C.ms_getuid()
+	if uid != 0 {
+		notes << 'uid=${uid} non-root'
+	}
+	busy := busy_dev_paths()
+	cands := qcom_candidates()
+	mut found_ports := []string{}
+	mut found_ids := []string{}
+	mut fallback_ports := []string{}
+
+	for cand in cands {
+		real := os.real_path(cand)
+		if real in busy {
+			notes << 'skip ${os.base(cand)} busy'
+			continue
+		}
+		fallback_ports << cand
+		m.ports = [cand]
+		m.labels = []string{}
+		m.port_idx = 0
+		if !m.open_port(0) {
+			continue
+		}
+		r_at := m.send_retry('AT', 450, 1, false)
+		if r_at.ok {
+			found_ports << cand
+			r_imei := m.send('AT+CGSN', 800, false)
+			r_imsi := m.send('AT+CIMI', 800, false)
+			imei := extract_digits_line(r_imei.lines)
+			imsi := extract_digits_line(r_imsi.lines)
+			found_ids << '${imei}:${imsi}'
+		}
+		m.close()
+	}
+
+	if found_ports.len == 0 {
+		m.ports = if fallback_ports.len > 0 { fallback_ports } else { ['/dev/smd8'] }
+		m.labels = []string{}
+		m.port_idx = 0
+		notes << 'no qcom at reply'
+		return notes
+	}
+
+	mut distinct_subs := false
+	if found_ports.len > 1 && found_ids[0] != ':' {
+		for i := 1; i < found_ids.len; i++ {
+			if found_ids[i] != ':' && found_ids[i] != found_ids[0] {
+				distinct_subs = true
+				break
+			}
+		}
+	}
+
+	mut labels := []string{}
+	for i, p in found_ports {
+		base := os.base(p)
+		if distinct_subs {
+			labels << '${base}:sim${i + 1}'
+		} else {
+			labels << base
+		}
+	}
+
+	m.ports = found_ports
+	m.labels = labels
+	m.port_idx = 0
+	m.open_port(0)
+	notes << 'ports: ' + labels.join(', ')
+	return notes
+}
+
+fn (mut m Modem) probe_qcom_single() []string {
+	mut notes := []string{}
+	uid := C.ms_getuid()
+	if uid != 0 {
+		notes << 'uid=${uid} non-root'
+	}
+	m.labels = [os.base(m.port_path())]
+	if !m.open_port(0) {
+		notes << 'open fail ${m.port_path()}'
+		return notes
+	}
+	r_at := m.send_retry('AT', 600, 1, false)
+	if r_at.ok {
+		notes << 'port: ${m.port_name()} ok'
+	} else {
+		m.close()
+		notes << 'no at reply ${m.port_name()}'
+	}
+	return notes
 }
 
 fn parse_chlock_response(lines []string) ChannelLockState {
